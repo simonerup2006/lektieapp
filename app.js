@@ -45,7 +45,7 @@ function upgrade(s) {
     // Første version havde kun én dag (work). Nu kan en opgave have flere planlagte tider.
     if (!Array.isArray(t.plan)) t.plan = isDate(t.work) ? [{ d: t.work }] : [];
     delete t.work;
-    t.plan = t.plan.filter(p => p && isDate(p.d)).map(p => ({ id: String(p.id || uid()), d: p.d, at: isTime(p.at) ? p.at : null, min: Number(p.min) > 0 ? Number(p.min) : null }));
+    t.plan = t.plan.filter(p => p && isDate(p.d)).map(p => ({ id: String(p.id || uid()), d: p.d, at: isTime(p.at) ? p.at : null, min: Number(p.min) > 0 ? Number(p.min) : null, sent: !!p.sent }));
     if (!isDate(t.done)) t.done = null;
     if (!isDate(t.made)) t.made = t.done || today();
     t.min = Number(t.min) > 0 ? Number(t.min) : null; t.note = String(t.note ?? '');
@@ -160,6 +160,7 @@ function monthGrid() {
   }).join('')}</div><p class="legend"><i class="due"></i> Skal være klar <i></i> Planlagt arbejde</p></div>`;
 }
 function viewCalendar() {
+  const n = unsent().length;
   const o = { day: 'numeric', month: 'short' }, m = calSeg === 'month', here = m ? sel === today() : week === monday(today());
   return `<div class="head"><h1>${m ? nice(sel, { month: 'long', year: 'numeric' }) : `Uge ${weekNo(week)}<small class="sub">${nice(week, o)} – ${nice(addDays(week, 6), o)}</small>`}</h1><div>
       ${here ? '' : '<button class="quiet" data-act="cal-now">I dag</button>'}
@@ -167,7 +168,8 @@ function viewCalendar() {
       <button class="arrow" data-act="cal" data-n="1" aria-label="${m ? 'Næste måned' : 'Næste uge'}">›</button></div></div>
     <div class="seg"><button data-act="cal-seg" data-v="month" aria-pressed="${m}">Måned</button><button data-act="cal-seg" data-v="week" aria-pressed="${!m}">Uge</button></div>
     ${m ? `${monthGrid()}<h2>${nice(sel)}${sel === today() ? ' (i dag)' : ''}</h2>${dayList(sel)}`
-      : DAYS.map((_, i) => { const d = addDays(week, i); return `<h2>${nice(d)}${d === today() ? ' (i dag)' : ''}</h2>${dayList(d)}`; }).join('')}`;
+      : DAYS.map((_, i) => { const d = addDays(week, i); return `<h2>${nice(d)}${d === today() ? ' (i dag)' : ''}</h2>${dayList(d)}`; }).join('')}
+    ${n ? `<section class="card" style="margin-top:28px"><h3>iPhone-kalender</h3><p class="muted" style="margin-top:4px">Du har ${count(n, 'planlagt tid', 'planlagte tider')}, der ikke er sendt. Gem filen i Filer, tryk på den der, og tilføj til kalenderen. Så får du en påmindelse 10 minutter før, eller kl. 15, hvis der ikke er sat klokkeslæt på.</p><button class="btn alt" data-act="send-all">Send ${n === 1 ? 'den' : 'alle'} til iPhone-kalenderen</button></section>` : ''}`;
 }
 
 const opt = (v, t, cur) => `<option value="${esc(v)}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${esc(t)}</option>`;
@@ -260,6 +262,37 @@ function taskForm(t, day) {
     return n > t.plan.length ? 'Rettet. Planlagte tider efter den nye dato er fjernet' : 'Opgaven er rettet';
   });
 }
+/* ---------- iPhone-kalender ---------- */
+/** Planlagte tider fra i dag og frem, som ikke er sendt til iPhone-kalenderen. */
+const unsent = () => S.tasks.filter(t => !t.done).flatMap(t => t.plan.filter(p => !p.sent && p.d >= today()).map(p => ({ t, p })));
+/** Kalenderfil (.ics). Tider er lokale. Påmindelse 10 min. før, eller kl. 15 for hele dage. */
+function calendarFile(list) {
+  const day = s => s.replaceAll('-', ''), two = n => String(n).padStart(2, '0');
+  const safe = x => String(x).replace(/[\\;,]/g, c => '\\' + c).replace(/\r?\n|\r/g, '\\n');
+  // Linjer må højst fylde 75 bytes og fortsætter på næste linje efter et mellemrum.
+  const fold = l => { let out = '', n = 0; for (const c of l) { const b = new TextEncoder().encode(c).length; if (n + b > 73) { out += '\r\n '; n = 1; } out += c; n += b; } return out; };
+  const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+  const events = list.flatMap(({ t, p }) => {
+    const f = subject(t.subject), [h, m] = (p.at || '0:0').split(':').map(Number), a = toDate(p.d);
+    const at = min => { const e = new Date(a.getFullYear(), a.getMonth(), a.getDate(), h, m + min); return `${day(iso(e))}T${two(e.getHours())}${two(e.getMinutes())}00`; };
+    return ['BEGIN:VEVENT', `UID:${safe(t.id)}-${safe(p.id)}@lektieapp`, `DTSTAMP:${stamp}`,
+      ...(p.at ? [`DTSTART:${at(0)}`, `DTEND:${at(p.min || 30)}`] : [`DTSTART;VALUE=DATE:${day(p.d)}`, `DTEND;VALUE=DATE:${day(addDays(p.d, 1))}`]),
+      `SUMMARY:${safe((f ? f.name + ': ' : '') + t.title)}`, `DESCRIPTION:${safe(`${t.type}, skal være klar ${when(t.due).replace(/^i .*/, () => nice(t.due).toLowerCase())}${t.note ? '\n\n' + t.note : ''}`)}`,
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${safe(t.title)}`, `TRIGGER:${p.at ? '-PT10M' : 'PT15H'}`, 'END:VALARM', 'END:VEVENT'];
+  });
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Lektieapp//DA', 'CALSCALE:GREGORIAN', ...events, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
+}
+async function sendToCalendar(list) {
+  const file = new File([calendarFile(list)], 'lektier.ics', { type: 'text/calendar' });
+  if (await shareFile(file)) { for (const { p } of list) p.sent = true; commit('Åbn filen lektier.ics for at tilføje til kalenderen'); }
+}
+/** Deler en fil, eller henter den, hvis den ikke kan deles. Falsk, hvis brugeren fortryder. */
+async function shareFile(file) {
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  return true;
+}
+
 let after = null; // det, der skal åbnes, når arket er gemt
 /** Sætter en opgave på en dag, eller retter en tid, der allerede er planlagt. */
 function planForm(t, p, day) {
@@ -268,12 +301,14 @@ function planForm(t, p, day) {
   open(p ? 'Ret planlagt tid' : 'Planlæg lektie', `<p>${chip(subject(t.subject))} <b>${esc(t.title)}</b><br><span class="muted">${late ? 'Skulle være klar' : 'Skal være klar'} ${when(t.due)}</span></p>
     <label>Dag<input type="date" name="d" value="${n.d}"></label>
     <div class="two"><label>Klokken (valgfrit)<input type="time" name="at" value="${n.at || ''}"></label>${field('min', 'Minutter (valgfrit)', n.min ?? '', 'inputmode="numeric"')}</div>
-    <button class="btn">${p ? 'Gem' : 'Sæt i kalenderen'}</button>${p ? `<button type="button" class="btn alt" data-act="task" data-id="${esc(t.id)}">Se opgaven</button><button type="button" class="quiet danger" data-act="del-slot" data-id="${esc(t.id)}" data-plan="${esc(p.id)}">Fjern fra kalenderen</button>` : ''}`, fd => {
+    <button class="btn">${p ? 'Gem' : 'Sæt i kalenderen'}</button>${t.done ? '' : `<button class="btn alt" name="then" value="send">${p ? `Gem og send${p.sent ? ' igen' : ''} til iPhone-kalenderen` : 'Sæt i og send til iPhone-kalenderen'}</button>`}${p ? `<button type="button" class="btn alt" data-act="task" data-id="${esc(t.id)}">Se opgaven</button><button type="button" class="quiet danger" data-act="del-slot" data-id="${esc(t.id)}" data-plan="${esc(p.id)}">Fjern fra kalenderen</button>` : ''}`, fd => {
     const v = { d: fd.get('d'), at: fd.get('at') || null, min: mins(fd) };
     if (!isDate(v.d)) throw new Bad('Vælg en dag.');
     if (v.d < today() && v.d !== p?.d) throw new Bad('Vælg i dag eller en senere dag.');
     if (!late && v.d > t.due) throw new Bad(`Opgaven skal være klar ${when(t.due)}. Vælg den dag eller en tidligere.`);
-    if (p) Object.assign(p, v); else t.plan.push({ id: uid(), ...v });
+    if (p) { if (p.d !== v.d || p.at !== v.at || p.min !== v.min) p.sent = false; Object.assign(p, v); }
+    else t.plan.push(p = { id: uid(), sent: false, ...v });
+    if (fd.get('then')) { const x = p; after = () => sendToCalendar([{ t, p: x }]); }
     return `Planlagt ${when(v.d)}${v.at ? ` kl. ${clock(v.at)}` : ''}`;
   });
 }
@@ -320,6 +355,7 @@ const acts = {
     render();
   },
   day: b => { sel = b.dataset.day; render(); $(`[data-act=day][data-day="${sel}"]`)?.focus({ preventScroll: true }); },
+  'send-all': () => sendToCalendar(unsent()),
   pick: b => pickTask(b.dataset.day),
   'plan-task': b => planForm(task(b.dataset.id), null, b.dataset.day),
   slot: b => { const t = task(b.dataset.id); planForm(t, t.plan.find(p => p.id === b.dataset.plan)); },
@@ -351,11 +387,8 @@ const acts = {
     close(); commit();
   },
   export: async () => {
-    const done = () => { S.lastBackup = today(); commit(); };
     const file = new File([JSON.stringify({ ...S, lastBackup: today() })], `lektieapp-${today()}.json`, { type: 'application/json' });
-    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return done(); } catch (e) { if (e.name === 'AbortError') return; } }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    done();
+    if (await shareFile(file)) { S.lastBackup = today(); commit(); }
   },
   snooze: () => { S.snooze = today(); commit(); },
   import: () => $('#file').click(),
