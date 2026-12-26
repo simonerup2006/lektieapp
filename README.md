@@ -1,0 +1,7 @@
+# Lektieapp
+
+Webapp til iPhone: lektier, afleveringer og prøver, ugeoversigt, fag og overblik over de næste uger. Alle brugerdata gemmes kun på telefonen.
+
+- `index.html`, `style.css`, `app.js`: selve appen
+- `data.js`: fag fra start
+- `sw.js`: gør, at appen virker uden internet
