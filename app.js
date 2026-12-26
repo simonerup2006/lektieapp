@@ -45,6 +45,8 @@ function upgrade(s) {
     if (!isDate(t.made)) t.made = t.done || today();
     t.min = Number(t.min) > 0 ? Number(t.min) : null; t.note = String(t.note ?? '');
   }
+  // Historie og Samfundsfag var med fra start i første version. De fjernes, hvis de ikke bruges.
+  s.subjects = s.subjects.filter(f => !['historie', 'samfundsfag'].includes(f.id) || s.tasks.some(t => t.subject === f.id));
   if (!isDate(s.lastBackup)) s.lastBackup = null;
   s.snooze ??= null;
   return s;
