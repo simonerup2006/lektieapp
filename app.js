@@ -33,7 +33,7 @@ function when(s) {
 }
 
 /* ---------- Data ---------- */
-const fresh = () => ({ v: 1, subjects: structuredClone(START_SUBJECTS), tasks: [], lastBackup: null, snooze: null });
+const fresh = () => ({ v: 1, subjects: structuredClone(START_SUBJECTS), tasks: [], notes: {}, extra: [], noted: null, lastBackup: null, snooze: null });
 const valid = s => !!s && s.v === 1 && Array.isArray(s.subjects) && Array.isArray(s.tasks)
   && s.subjects.every(f => f && f.id && typeof f.name === 'string') && s.tasks.every(t => t && t.id && typeof t.title === 'string' && isDate(t.due));
 /** Tilføjer felter, som ældre data og kopier mangler. */
@@ -52,6 +52,10 @@ function upgrade(s) {
   }
   // Historie og Samfundsfag var med fra start i første version. De fjernes, hvis de ikke bruges.
   s.subjects = s.subjects.filter(f => !['historie', 'samfundsfag'].includes(f.id) || s.tasks.some(t => t.subject === f.id));
+  // notes: svar på emnernes spørgsmål. extra: brugerens egne noter. noted: dagen, den første note blev skrevet.
+  s.notes = s.notes && typeof s.notes === 'object' && !Array.isArray(s.notes) ? Object.fromEntries(Object.entries(s.notes).filter(([, v]) => typeof v === 'string')) : {};
+  s.extra = (Array.isArray(s.extra) ? s.extra : []).filter(n => n && n.id && n.topic).map(n => ({ id: String(n.id), topic: String(n.topic), title: String(n.title ?? ''), text: String(n.text ?? '') }));
+  if (!isDate(s.noted)) s.noted = null;
   if (!isDate(s.lastBackup)) s.lastBackup = null;
   s.snooze ??= null;
   return s;
@@ -63,11 +67,14 @@ try {
   if (raw) { const p = JSON.parse(raw); if (valid(p)) S = upgrade(p); else blocked = true; }
 } catch { blocked = true; }
 
+/** Gemmer uden at tegne siden igen. Falsk, hvis det ikke lykkes. */
+function save() {
+  if (blocked) { toast('Dine gemte data kan ikke læses, så ændringen er ikke gemt.'); return false; }
+  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch { toast('Ændringen kunne ikke gemmes på telefonen.'); return false; }
+}
 /** Gemmer og tegner siden igen. Beskeden vises kun, hvis det lykkedes at gemme. */
 function commit(message, undoFn) {
-  let ok = false;
-  if (blocked) toast('Dine gemte data kan ikke læses, så ændringen er ikke gemt.');
-  else try { localStorage.setItem(KEY, JSON.stringify(S)); ok = true; } catch { toast('Ændringen kunne ikke gemmes på telefonen.'); }
+  const ok = save();
   render();
   if (ok && message) toast(message, undoFn);
 }
@@ -99,7 +106,7 @@ function nextLesson(f) {
 }
 function backupDue() {
   if (S.snooze === today()) return false;
-  const from = S.lastBackup || S.tasks.map(t => t.made).sort()[0];
+  const from = S.lastBackup || [...S.tasks.map(t => t.made), S.noted].filter(Boolean).sort()[0];
   return !!from && between(from, today()) >= 7;
 }
 
@@ -108,6 +115,7 @@ let tab = 'today', lastToday = today(), week = monday(today()), sel = today(), c
 
 function render() {
   $('#view').innerHTML = { today: viewToday, week: viewCalendar, tasks: viewTasks, subjects: viewSubjects, me: viewMe }[tab]();
+  document.querySelectorAll('.notefield textarea').forEach(grow);
   for (const b of document.querySelectorAll('#tabs button')) b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
 }
 
@@ -185,7 +193,41 @@ function viewTasks() {
     <div class="list">${list.length ? list.map(t => line(t)).join('') : `<p class="empty">${seg === 'open' ? 'Her er ingen opgaver, du mangler.' : 'Her er ingen klarede opgaver endnu.'}</p>`}</div>`;
 }
 
+/* ---------- Et fag med emner og noter ---------- */
+let subj = null, subTab = 'tasks'; // det åbne fag, og 'tasks' eller et emnes id
+const shown = new Set(); // åbne spørgsmål, hints og pointer, så de forbliver åbne, når siden tegnes igen
+const topics = f => TOPICS.filter(t => t.subject === f.id || f.name.trim().toLowerCase().split(/\s+/)[0] === t.subject);
+const noteField = (attr, value, label, hint) => `<label class="notefield"><span>${label}<small role="status"></small></span><textarea ${attr} placeholder="${hint}">${esc(value)}</textarea></label>`;
+function questionCard(q) {
+  const parts = [['hint', 'Hint'], ['7', '7'], ['10', '10'], ['12', '12']], on = k => shown.has(`${q.id}:${k}`);
+  return `<details class="card question" data-q="${q.id}" ${shown.has(q.id) ? 'open' : ''}><summary><span>${esc(q.title)}<small class="has" ${S.notes[q.id]?.trim() ? '' : 'hidden'}>✓ Du har skrevet noter</small></span></summary>
+    ${noteField(`data-note="${q.id}"`, S.notes[q.id], 'Dine noter', 'Prøv selv først')}
+    <div class="reveal">${parts.map(([k, l]) => `<button data-act="reveal" data-key="${q.id}:${k}" aria-expanded="${on(k)}" aria-controls="p-${q.id}-${k}" ${k === 'hint' ? '' : `aria-label="Pointer til ${l}"`}>${l}</button>`).join('')}</div>
+    ${parts.map(([k, l]) => `<div class="point ${k === 'hint' ? 'hint' : ''}" id="p-${q.id}-${k}" ${on(k) ? '' : 'hidden'}><b>${l}</b><p>${esc(q[k])}</p></div>`).join('')}</details>`;
+}
+function viewTopic(t) {
+  const own = S.extra.filter(n => n.topic === t.id);
+  return `<p class="muted">Skriv dit eget svar først. Tryk så på Hint, eller på 7, 10 og 12 for at se pointerne. Dine noter gemmes, mens du skriver.</p>
+    ${t.lessons.map(l => `<h2>${esc(l.name)}</h2>${l.questions.map(questionCard).join('')}`).join('')}
+    <h2>Mine egne noter</h2>
+    ${own.map(n => `<section class="card" data-extra="${esc(n.id)}"><label>Overskrift<input data-field="title" value="${esc(n.title)}" autocomplete="off"></label>${noteField('data-field="text"', n.text, 'Note', '')}
+      <button class="quiet danger" data-act="del-note" data-id="${esc(n.id)}">Slet note</button></section>`).join('')}
+    <button class="btn" data-act="new-note" data-topic="${t.id}">Tilføj note</button>`;
+}
+function viewSubject(f) {
+  const ts = topics(f), topic = ts.find(t => t.id === subTab), list = pending().filter(t => t.subject === f.id), done = S.tasks.filter(t => t.subject === f.id && t.done).length;
+  return `<button class="quiet" data-act="all-subjects" style="padding:0">‹ Alle fag</button>
+    <div class="head"><h1>${esc(f.name)}</h1><button class="quiet" data-act="edit-subject" data-id="${esc(f.id)}">Ret fag</button></div>
+    ${ts.length ? `<div class="seg"><button data-act="sub-tab" data-v="tasks" aria-pressed="${!topic}">Opgaver</button>${ts.map(t => `<button data-act="sub-tab" data-v="${t.id}" aria-pressed="${t === topic}">${esc(t.name)}</button>`).join('')}</div>` : ''}
+    ${topic ? viewTopic(topic) : `<div class="list">${list.length ? list.map(line).join('') : '<p class="empty">Du mangler ingen opgaver i faget.</p>'}</div>
+      ${done ? `<p class="muted">${count(done, 'opgave', 'opgaver')} klaret. Du finder dem under Opgaver.</p>` : ''}<button class="btn" data-act="new" data-subject="${esc(f.id)}">Ny opgave</button>`}`;
+}
+/** Gør et notefelt lige så højt som teksten, hvor CSS ikke kan gøre det selv. */
+function grow(el) { if (!CSS.supports('field-sizing', 'content') && el.offsetParent) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; } }
+
 function viewSubjects() {
+  const f = subject(subj);
+  if (f) return viewSubject(f);
   return `<div class="head"><h1>Fag</h1><button class="quiet" data-act="new-subject">Nyt fag</button></div>
     <p class="muted">Vælg, hvilke dage du har hvert fag. Så foreslår appen selv næste time, når du skriver en lektie ind.</p>
     ${S.subjects.length ? `<div class="tiles">${byName().map(f => {
@@ -237,8 +279,8 @@ function mins(fd) {
 
 /* ---------- Handlinger ---------- */
 let dueTouched = false; // når brugeren selv har valgt en dato, må faget ikke ændre den
-function taskForm(t, day) {
-  const n = t || { due: day || addDays(today(), 1), type: TYPES[0] };
+function taskForm(t, day, sub) {
+  const n = t || { due: day || nextLesson(subject(sub)) || addDays(today(), 1), subject: sub, type: TYPES[0] };
   dueTouched = !!(t || day);
   open(t ? 'Ret opgave' : 'Ny opgave', `${field('title', 'Hvad skal du lave?', n.title, 'enterkeyhint="done"')}
     <label>Fag<select name="subject" id="task-subject">${opt('', 'Uden fag', n.subject)}${byName().map(f => opt(f.id, f.name, n.subject)).join('')}</select></label>
@@ -366,7 +408,7 @@ const acts = {
   },
   'show-week': b => { week = b.dataset.day; calSeg = 'week'; go('week'); },
   seg: b => { seg = b.dataset.v; render(); },
-  new: b => taskForm(null, b.dataset.day),
+  new: b => taskForm(null, b.dataset.day, b.dataset.subject),
   task: b => showTask(task(b.dataset.id)),
   edit: b => taskForm(task(b.dataset.id)),
   tick: b => {
@@ -379,7 +421,24 @@ const acts = {
     const t = task(b.dataset.id); S.tasks = S.tasks.filter(o => o !== t); close();
     commit(`${t.title} er slettet`, () => { S.tasks.push(t); commit(); });
   },
-  'new-subject': () => subjectForm(), subject: b => subjectForm(subject(b.dataset.id)),
+  'new-subject': () => subjectForm(), 'edit-subject': b => subjectForm(subject(b.dataset.id)),
+  subject: b => { subj = b.dataset.id; subTab = 'tasks'; render(); scrollTo(0, 0); },
+  'all-subjects': () => go('subjects'),
+  'sub-tab': b => { subTab = b.dataset.v; render(); },
+  reveal: b => {
+    const k = b.dataset.key, on = !shown.has(k);
+    on ? shown.add(k) : shown.delete(k);
+    b.setAttribute('aria-expanded', on); $('#' + b.getAttribute('aria-controls')).hidden = !on;
+  },
+  'new-note': b => {
+    const n = { id: uid(), topic: b.dataset.topic, title: '', text: '' };
+    S.extra.push(n); S.noted ||= today(); commit();
+    $(`[data-extra="${n.id}"] input`).focus();
+  },
+  'del-note': b => {
+    const i = S.extra.findIndex(n => n.id === b.dataset.id), [n] = S.extra.splice(i, 1);
+    commit('Noten er slettet', () => { S.extra.splice(i, 0, n); commit(); });
+  },
   'del-subject': b => {
     const id = b.dataset.id, n = S.tasks.filter(t => t.subject === id).length;
     if (!confirm(n ? `Slet faget? ${count(n, 'opgave', 'opgaver')} bliver stående uden fag.` : 'Slet faget?')) return;
@@ -393,7 +452,7 @@ const acts = {
   snooze: () => { S.snooze = today(); commit(); },
   import: () => $('#file').click(),
 };
-function go(t) { tab = t; render(); scrollTo(0, 0); }
+function go(t) { tab = t; subj = null; render(); scrollTo(0, 0); }
 
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-act]');
@@ -402,6 +461,24 @@ document.addEventListener('click', ev => {
   if (t) go(t.dataset.tab);
   else if (ev.target === sheet) close();
 });
+// Noter gemmes ved hvert tastetryk, uden at siden tegnes igen, så tastaturet bliver oppe.
+document.addEventListener('input', ev => {
+  const el = ev.target, q = el.dataset.note, own = el.closest('[data-extra]');
+  if (!q && !own) return;
+  if (q) {
+    if (el.value) S.notes[q] = el.value; else delete S.notes[q];
+    $('.has', el.closest('details')).hidden = !el.value.trim();
+  } else S.extra.find(n => n.id === own.dataset.extra)[el.dataset.field] = el.value;
+  S.noted ||= today();
+  const status = $('[role=status]', el.closest('.card'));
+  status.textContent = save() ? 'Gemt' : 'Ikke gemt';
+  if (el.tagName === 'TEXTAREA') grow(el);
+});
+document.addEventListener('toggle', ev => {
+  const q = ev.target.dataset?.q; if (!q) return;
+  ev.target.open ? shown.add(q) : shown.delete(q);
+  const t = $('textarea', ev.target); if (t) grow(t);
+}, true);
 document.addEventListener('change', async ev => {
   if (ev.target.id === 'filter') { filter = ev.target.value; render(); }
   if (ev.target.id === 'task-due') { dueTouched = true; $('#due-hint').textContent = ''; }
