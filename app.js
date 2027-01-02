@@ -11,7 +11,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const nf = (n, d = 0) => (Number(n) || 0).toLocaleString('da-DK', { maximumFractionDigits: d });
 const count = (n, one, many) => `${nf(n)} ${n === 1 ? one : many}`;
 const clock = s => s.replace(':', '.');
-const time = m => m < 60 ? `${nf(m)} min.` : `${nf(m / 60, 1)} ${m === 60 ? 'time' : 'timer'}`;
+const time = m => m < 60 ? `${nf(m)} min.` : m % 60 ? `${Math.floor(m / 60)} t. ${Math.round(m % 60)} min.` : count(m / 60, 'time', 'timer');
 
 /* ---------- Datoer (altid lokal tid) ---------- */
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -35,15 +35,23 @@ function when(s) {
 }
 
 /* ---------- Data ---------- */
-const fresh = () => ({ v: 1, subjects: structuredClone(START_SUBJECTS), tasks: [], notes: {}, extra: [], noted: null, exam: null, lastBackup: null, snooze: null });
+const fresh = () => ({ v: 1, subjects: structuredClone(START_SUBJECTS), tasks: [], notes: {}, extra: [], noted: null, exam: null, hours: upgradeHours(), starts: {}, lastBackup: null, snooze: null });
 const valid = s => !!s && s.v === 1 && Array.isArray(s.subjects) && Array.isArray(s.tasks)
   && s.subjects.every(f => f && f.id && typeof f.name === 'string') && s.tasks.every(t => t && t.id && typeof t.title === 'string' && isDate(t.due));
+/** hours: læsetider for hver ugedag (start og minutter i alt) og pause. set: om brugeren selv har valgt dem. */
+function upgradeHours(h) {
+  const d = { start: ['16:00', '16:00', '16:00', '16:00', '16:00', '10:00', '10:00'], min: [120, 120, 120, 120, 60, 240, 120], pause: 15, set: false };
+  if (!h || !Array.isArray(h.start) || !Array.isArray(h.min)) return d;
+  return { start: d.start.map((v, i) => isTime(h.start[i]) ? h.start[i] : v), min: d.min.map((v, i) => h.min[i] >= 15 && h.min[i] <= 720 ? Number(h.min[i]) : v), pause: h.pause >= 0 && h.pause <= 120 ? Number(h.pause) : 15, set: !!h.set };
+}
+/** parts: tid og status for hver del af et punkt ("dansk + mat" har to dele). auto: tiden er sat af appen, da delen blev krydset af. */
+const upgradeParts = a => (Array.isArray(a) ? a : []).map(x => ({ at: isTime(x?.at) ? x.at : null, min: x?.min > 0 ? Number(x.min) : null, done: !!x?.done, auto: !!x?.auto }));
 /** exam: eksamensplanen. steps: punkter med dag, notes: noter pr. uge (mandagens dato), topics: emner pr. fag med farve. */
 function upgradeExam(x) {
   if (!x || !Array.isArray(x.steps)) return null;
   const texts = o => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => isDate(k) && typeof v === 'string'));
   return { intro: String(x.intro ?? ''), notes: texts(x.notes),
-    steps: x.steps.filter(p => p && p.id && isDate(p.d)).map(p => ({ id: String(p.id), d: p.d, text: String(p.text ?? ''), done: !!p.done })),
+    steps: x.steps.filter(p => p && p.id && isDate(p.d)).map(p => ({ id: String(p.id), d: p.d, text: String(p.text ?? ''), done: !!p.done, parts: upgradeParts(p.parts) })),
     topics: (Array.isArray(x.topics) ? x.topics : []).filter(t => t && t.key && Array.isArray(t.list)).map(t => ({ key: String(t.key), list: t.list.map(e => ({ name: String(e?.name ?? ''), level: LEVELS[e?.level] ? e.level : null })) })) };
 }
 /** Tilføjer felter, som ældre data og kopier mangler. */
@@ -55,7 +63,7 @@ function upgrade(s) {
     // Første version havde kun én dag (work). Nu kan en opgave have flere planlagte tider.
     if (!Array.isArray(t.plan)) t.plan = isDate(t.work) ? [{ d: t.work }] : [];
     delete t.work;
-    t.plan = t.plan.filter(p => p && isDate(p.d)).map(p => ({ id: String(p.id || uid()), d: p.d, at: isTime(p.at) ? p.at : null, min: Number(p.min) > 0 ? Number(p.min) : null, sent: !!p.sent }));
+    t.plan = t.plan.filter(p => p && isDate(p.d)).map(p => ({ id: String(p.id || uid()), d: p.d, at: isTime(p.at) ? p.at : null, min: Number(p.min) > 0 ? Number(p.min) : null, sent: !!p.sent, done: !!p.done }));
     if (!isDate(t.done)) t.done = null;
     if (!isDate(t.made)) t.made = t.done || today();
     t.min = Number(t.min) > 0 ? Number(t.min) : null; t.note = String(t.note ?? '');
@@ -65,6 +73,8 @@ function upgrade(s) {
   // notes: svar på emnernes spørgsmål. extra: brugerens egne noter. noted: dagen, den første note blev skrevet.
   s.notes = s.notes && typeof s.notes === 'object' && !Array.isArray(s.notes) ? Object.fromEntries(Object.entries(s.notes).filter(([, v]) => typeof v === 'string')) : {};
   s.extra = (Array.isArray(s.extra) ? s.extra : []).filter(n => n && n.id && n.topic).map(n => ({ id: String(n.id), topic: String(n.topic), title: String(n.title ?? ''), text: String(n.text ?? '') }));
+  s.hours = upgradeHours(s.hours);
+  s.starts = Object.fromEntries(Object.entries(s.starts && typeof s.starts === 'object' ? s.starts : {}).filter(([d, t]) => isDate(d) && isTime(t) && d >= addDays(today(), -1)));
   s.exam = upgradeExam(s.exam);
   if (!isDate(s.noted)) s.noted = null;
   if (!isDate(s.lastBackup)) s.lastBackup = null;
@@ -100,7 +110,7 @@ const color = f => COLORS[f ? f.color : 7][1];
 const chip = f => `<span class="chip" style="--c:${color(f)}">${esc(f ? f.name : 'Uden fag')}</span>`;
 const byTime = (a, b) => a.d + (a.at || '') < b.d + (b.at || '') ? -1 : 1;
 /** Den næste planlagte tid for opgaven fra i dag og frem. */
-const nextPlan = t => t.plan.filter(p => p.d >= today()).sort(byTime)[0];
+const nextPlan = t => t.plan.filter(p => p.d >= today() && !p.done).sort(byTime)[0];
 /** Alle planlagte tider på en dag. */
 const plansOn = d => S.tasks.flatMap(t => t.plan.filter(p => p.d === d).map(p => ({ t, p, d, at: p.at }))).sort(byTime);
 /** "16.00–16.45", eller kun start, hvis der ikke er sat tid på. */
@@ -147,15 +157,18 @@ function viewToday() {
   const soon = left.filter(t => t.due >= now && !todo.includes(t) && t.due <= addDays(now, 7));
   const done = S.tasks.filter(t => t.done === now).sort(byDue);
   const steps = stepsOn(now), missed = (S.exam?.steps || []).filter(p => !p.done && p.d < now).length, next = S.exam?.steps.filter(p => !p.done && p.d > now).sort(byStep)[0];
-  const rest = late.length + todo.length + steps.filter(p => !p.done).length, cleared = done.length + steps.filter(p => p.done).length, all = rest + cleared, min = minutes([...late, ...todo]);
+  const parts = dayBlocks(now).filter(b => b.step), undone = parts.filter(b => !b.done);
+  const rest = late.length + todo.length + undone.length, cleared = done.length + parts.length - undone.length, all = rest + cleared, min = minutes([...late, ...todo]) + undone.reduce((a, b) => a + b.min, 0);
   return `<div class="head"><h1>I dag</h1><span class="muted">${nice(now)}</span></div>
     ${backupDue() ? `<section class="card"><h3>Tid til en kopi</h3><p class="muted" style="margin-top:4px">${S.lastBackup ? `Det er ${between(S.lastBackup, now)} dage siden, du sidst gemte en.` : 'Du har ikke gemt en kopi endnu.'} Vælg Arkivér i Filer og derefter iCloud Drive.</p>
       <div class="two"><button class="btn" data-act="export">Gem en kopi</button><button class="btn alt" style="margin:0" data-act="snooze">I morgen</button></div></section>` : ''}
     <section class="hero"><div class="ring" style="--p:${all ? cleared / all * 100 : 0}"><span>${all ? `${cleared}/${all}` : '✓'}</span></div>
       <div><strong>${!S.tasks.length && !S.exam ? 'Klar til første lektie' : rest ? `${count(rest, 'opgave', 'opgaver')} tilbage` : all ? 'Færdig for i dag' : 'Fri i dag'}</strong><p>${rest ? min ? `Det tager ca. ${time(min)}` : 'Tag dem én ad gangen' : soon.length ? `Næste skal være klar ${when(soon[0].due)}` : next ? `Næste i planen er ${when(next.d)}` : S.tasks.length || S.exam ? 'Der er ikke noget de næste 7 dage' : 'Skriv den ind med knappen herunder'}</p></div></section>
+    <div id="live">${viewLive()}</div>
     <button class="btn" data-act="new">Ny opgave</button>
-    ${steps.length || missed || next ? `<h2>Lektieplan</h2><div class="list">${(steps.length ? steps : next ? [next] : []).map(p => stepLine(p, !steps.length)).join('')}
+    ${steps.length || missed || next ? `<h2>Lektieplan</h2><div class="list">${!steps.length && next ? stepLine(next, true) : ''}
       ${missed ? missedLine(missed) : ''}<div class="line"><button class="row" data-act="show-plan"><span class="muted">Se hele planen</span><span class="muted">›</span></button></div></div>` : ''}
+    ${viewHorizon()}
     ${block('Over tiden', late)}
     ${block('Lav i dag', todo, steps.length ? '' : S.tasks.length ? 'Du har ikke noget, der skal laves i dag.' : 'Intet endnu. Tryk på Ny opgave for at skrive din første lektie ind.')}
     ${block('De næste 7 dage', soon)}
@@ -167,8 +180,8 @@ function dayList(d) {
   const due = S.tasks.filter(t => t.due === d).sort((a, b) => !!a.done - !!b.done || byDue(a, b)), lessons = byName().filter(f => f.days.includes(weekday(d)));
   const plans = plansOn(d), steps = stepsOn(d), can = d >= today();
   return `${lessons.length ? `<p class="lessons">${lessons.map(chip).join(' ')}</p>` : ''}
-    <p class="cap">Lektieplan</p><div class="list">${steps.map(p => stepLine(p)).join('')}<div class="line"><button class="row add" data-act="new-step" data-day="${d}" aria-label="Tilføj til planen ${nice(d)}">+ Tilføj til planen</button>${steps.length ? `<button class="side" data-act="move-day" data-day="${d}" aria-label="Flyt eller byt ${nice(d)}">Flyt dag</button>` : ''}</div></div>
-    ${plans.length ? `<div class="list">${plans.map(({ t, p }) => `<div class="line slot ${t.done ? 'done' : ''}" style="--c:${color(subject(t.subject))}"><button class="row" data-act="slot" data-id="${esc(t.id)}" data-plan="${esc(p.id)}"><span><small class="at">${span(p) || `Hele dagen${p.min ? ` · ${time(p.min)}` : ''}`}</small><span class="label">${esc(t.title)}</span><small>${chip(subject(t.subject))} til ${when(t.due)}</small></span></button></div>`).join('')}</div>` : ''}
+    <p class="cap">Lektieplan${steps.length ? ` · ${blockSpan(dayBlocks(d).filter(b => b.step))} <button class="quiet" data-act="start-form" data-day="${d}">Skift tid</button>` : ''}</p><div class="list">${steps.map(p => stepLine(p)).join('')}<div class="line"><button class="row add" data-act="new-step" data-day="${d}" aria-label="Tilføj til planen ${nice(d)}">+ Tilføj til planen</button>${steps.length ? `<button class="side" data-act="move-day" data-day="${d}" aria-label="Flyt eller byt ${nice(d)}">Flyt dag</button>` : ''}</div></div>
+    ${plans.length ? `<div class="list">${plans.map(({ t, p }) => `<div class="line slot ${t.done || p.done ? 'done' : ''}" style="--c:${color(subject(t.subject))}"><button class="row" data-act="slot" data-id="${esc(t.id)}" data-plan="${esc(p.id)}"><span><small class="at">${span(p) || `Hele dagen${p.min ? ` · ${time(p.min)}` : ''}`}</small><span class="label">${esc(t.title)}</span><small>${chip(subject(t.subject))} til ${when(t.due)}</small></span></button></div>`).join('')}</div>` : ''}
     ${due.length ? `<p class="cap">Skal være klar</p><div class="list">${due.map(line).join('')}</div>` : ''}
     ${plans.length || due.length ? '' : '<p class="muted">Ingen opgaver skal være klar denne dag.</p>'}
     <div class="acts">${can ? `<button class="btn" data-act="pick" data-day="${d}">Planlæg lektie</button>` : ''}<button class="btn alt" data-act="new" data-day="${d}">Ny opgave</button></div>`;
@@ -177,7 +190,7 @@ function monthGrid() {
   const first = sel.slice(0, 8) + '01', start = monday(first), y = toDate(first), last = iso(new Date(y.getFullYear(), y.getMonth() + 1, 0));
   const n = Math.ceil((between(start, last) + 1) / 7) * 7;
   return `<div class="month card"><div class="cols" aria-hidden="true">${DAYS.map(x => `<small>${x}</small>`).join('')}</div><div class="cols">${Array.from({ length: n }, (_, i) => {
-    const d = addDays(start, i), due = S.tasks.filter(t => t.due === d && !t.done), plans = plansOn(d).filter(x => !x.t.done), steps = stepsOn(d);
+    const d = addDays(start, i), due = S.tasks.filter(t => t.due === d && !t.done), plans = plansOn(d).filter(x => !x.t.done && !x.p.done), steps = stepsOn(d);
     const marks = [...due.map(t => ['due', t]), ...plans.map(x => ['', x.t])];
     return `<button data-act="day" data-day="${d}" class="${d.slice(0, 7) === first.slice(0, 7) ? '' : 'out'} ${d === today() ? 'now' : ''}" aria-pressed="${d === sel}" aria-label="${nice(d)}${due.length ? `, ${due.length} skal være klar` : ''}${plans.length ? `, ${plans.length} planlagt` : ''}${steps.length ? `, lektieplan${steps.every(p => p.done) ? ' klaret' : ''}` : ''}"><b>${toDate(d).getDate()}</b><span>${steps.length ? `<i class="exam ${steps.every(p => p.done) ? 'ok' : ''}"></i>` : ''}${marks.slice(0, 3).map(([c, t]) => `<i class="${c}" style="--c:${color(subject(t.subject))}"></i>`).join('')}${marks.length > 3 ? '+' : ''}</span></button>`;
   }).join('')}</div><p class="legend"><span><i class="due"></i>Skal være klar</span><span><i></i>Planlagt arbejde</span>${S.exam ? '<span><i class="exam"></i>Lektieplan</span>' : ''}</p></div>`;
@@ -210,16 +223,154 @@ function viewTasks() {
     <div class="list">${list.length ? list.map(t => line(t)).join('') : `<p class="empty">${seg === 'open' ? 'Her er ingen opgaver, du mangler.' : 'Her er ingen klarede opgaver endnu.'}</p>`}</div>`;
 }
 
+/* ---------- Tidsplan for dagen ---------- */
+const toMin = at => +at.slice(0, 2) * 60 + +at.slice(3), toAt = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m) % 60).padStart(2, '0')}`;
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+const splitStep = text => text.split(/\s+\+\s+/).filter(Boolean);
+/** Faget, en tekst handler om. "mat" passer til Matematik, og "engelskemne" til Engelsk. */
+function guessSubject(text) {
+  const words = text.toLowerCase().match(/\p{L}{3,}/gu) || [];
+  return S.subjects.find(f => { const n = f.name.trim().toLowerCase().split(/\s+/)[0]; return n.length > 2 && words.some(w => n.startsWith(w) || w.startsWith(n)); });
+}
+/**
+ * Alle blokke på en dag i rækkefølge, med start og længde i minutter.
+ * Blokke med klokkeslæt ligger fast. Resten lægges efter hinanden fra dagens starttid, med pause imellem.
+ */
+function dayBlocks(d) {
+  const w = weekday(d), list = [];
+  const parts = stepsOn(d).flatMap(p => splitStep(p.text).map((text, i) => ({ p, text, i, x: p.parts?.[i] || {} })));
+  // Den første del får mest tid, så 120 minutter med to dele bliver 75 + 45.
+  const unit_ = S.hours.min[w] / (parts.length + 2 / 3);
+  parts.forEach(({ p, text, i, x }, n) => {
+    const e = topicRefs(text).map(r => S.exam.topics.find(t => t.key === r.key)?.list[r.n - 1]?.name.trim()).filter(Boolean).join(', ');
+    list.push({ k: `step:${p.id}:${i}`, step: p, i, title: text[0].toUpperCase() + text.slice(1), sub: e, color: color(guessSubject(text)), done: p.done || !!x.done, at: x.at, min: x.min || Math.max(20, Math.round(unit_ * (n ? 1 : 5 / 3) / 5) * 5) });
+  });
+  for (const { t, p } of plansOn(d)) list.push({ k: `task:${t.id}:${p.id}`, task: t, plan: p, title: t.title, sub: `${subject(t.subject)?.name ?? 'Uden fag'} · til ${when(t.due)}`, color: color(subject(t.subject)), done: !!(t.done || p.done), at: p.at, min: p.min || t.min || 30 });
+  const fixed = list.filter(b => b.at).map(b => Object.assign(b, { start: toMin(b.at) })), pause = S.hours.pause;
+  let at = toMin(S.starts[d] || S.hours.start[w]);
+  for (const b of list.filter(b => !b.at)) {
+    for (let hit; (hit = fixed.find(f => at < f.start + f.min + (f.done && f.start + f.min <= at ? 0 : pause) && at + b.min > f.start));) at = hit.start + hit.min + pause;
+    b.start = at; at += b.min + pause;
+  }
+  return list.sort((a, b) => a.start - b.start);
+}
+const blockSpan = l => l.length ? `${clock(toAt(l[0].start))}–${clock(toAt(Math.max(...l.map(b => b.start + b.min))))}` : '';
+const blockAt = k => dayBlocks(today()).find(b => b.k === k);
+const partOf = b => { const a = b.step.parts ||= []; while (a.length <= b.i) a.push({ at: null, min: null, done: false, auto: false }); return a[b.i]; };
+const left = m => { m = Math.max(1, Math.ceil(m)); return m < 60 ? `${m} min.` : `${Math.floor(m / 60)} t.${m % 60 ? ` ${m % 60} min.` : ''}`; };
+
+function viewLive() {
+  const list = dayBlocks(today()), n = nowMin();
+  if (!list.length) return '';
+  const now = list.find(b => !b.done && b.start <= n && n < b.start + b.min), behind = list.filter(b => !b.done && b.start + b.min <= n), next = list.find(b => !b.done && b.start > n);
+  const act = (a, t, c = 'alt') => `<button class="btn ${c}" data-act="${a}"${a === 'block-tick' || a === 'more' ? ` data-k="${esc(now.k)}"` : ''}>${t}</button>`;
+  const relay = behind.length ? `<p class="behind">${count(behind.length, 'blok', 'blokke')} er ikke nået.</p>` : '';
+  const then = next ? `<p class="muted then">Derefter kl. ${clock(toAt(next.start))}: ${esc(next.title)}</p>` : '';
+  const card = now ? `<section class="card now" style="--c:${now.color}"><small class="cap">Lige nu · ${blockSpan([now])}</small><h3>${esc(now.title)}</h3>${now.sub ? `<p class="muted">${esc(now.sub)}</p>` : ''}
+      <div class="bar"><i style="width:${(n - now.start) / now.min * 100}%"></i></div><p><b>${left(now.start + now.min - n)}</b> tilbage</p>${relay}
+      <div class="acts">${act('block-tick', 'Færdig', '')}${act('more', '+15 min.')}${behind.length ? act('start-now', 'Læg om') : ''}</div>${then}</section>`
+    : next && !behind.length ? `<section class="card now" style="--c:${next.color}"><small class="cap">Næste kl. ${clock(toAt(next.start))}</small><h3>${esc(next.title)}</h3>${next.sub ? `<p class="muted">${esc(next.sub)}</p>` : ''}<p>Starter om <b>${left(next.start - n)}</b></p>
+      <div class="acts">${act('start-now', 'Start nu', '')}<button class="btn alt" data-act="start-form" data-day="${today()}">Skift tid</button></div></section>`
+    : behind.length ? `<section class="card now" style="--c:${behind[0].color}"><small class="cap">Kom i gang</small><h3>${esc(behind[0].title)}</h3>${relay}<p class="muted">Så lægger appen resten af dagen om, så det starter nu.</p>
+      <div class="acts">${act('start-now', 'Start nu', '')}<button class="btn alt" data-act="start-form" data-day="${today()}">Vælg tid</button></div></section>` : '';
+  // Nu-linjen sidder inde i den blok eller pause, som klokken er nået til.
+  const line_ = p => `<i class="nowline" style="top:${p}%"><b>${clock(toAt(n))}</b></i>`, rows = [];
+  let end = null, put = false;
+  const mark = (a, b) => { if (put || n < a || n >= b) return ''; put = true; return line_((n - a) / (b - a) * 100); };
+  if (n < list[0].start) { rows.push(`<div class="free">${mark(0, list[0].start) && line_(50)}</div>`); }
+  for (const b of list) {
+    if (end !== null && b.start > end) { const g = b.start - end; rows.push(`<div class="free"><span>${g <= 30 ? 'Pause' : 'Fri'} ${left(g)}</span>${mark(end, b.start)}</div>`); }
+    rows.push(`<div class="blk ${b.done ? 'done' : ''} ${b === now ? 'on' : ''}" style="--c:${b.color};min-height:${Math.min(150, Math.max(64, b.min))}px"><small>${clock(toAt(b.start))}<br>${clock(toAt(b.start + b.min))}</small>
+      <button class="body" data-act="block" data-k="${esc(b.k)}"><span class="label">${esc(b.title)}</span><small>${[esc(b.sub), time(b.min)].filter(Boolean).join(' · ')}</small></button>
+      <button class="tickbtn" role="checkbox" aria-checked="${b.done}" aria-label="Klaret: ${esc(b.title)}" data-act="block-tick" data-k="${esc(b.k)}"><span class="tick">${b.done ? '✓' : ''}</span></button>${mark(b.start, b.start + b.min)}</div>`);
+    end = Math.max(end ?? 0, b.start + b.min);
+  }
+  if (!put) rows.push(`<div class="free">${line_(50)}</div>`);
+  return `${card}<div class="head tl"><h2>Dagens tidsplan</h2><button class="quiet" data-act="hours">Læsetider</button></div>
+    ${S.hours.set ? '' : '<p class="muted">Tiderne er et gæt. Tryk på Læsetider, og vælg, hvornår du kan læse.</p>'}<div class="timeline card">${rows.join('')}</div>`;
+}
+/** De næste 6 dage med tidsrum og indhold. */
+function viewHorizon() {
+  const days = Array.from({ length: 6 }, (_, i) => addDays(today(), i + 1)).map(d => ({ d, l: dayBlocks(d), due: pending().filter(t => t.due === d) }));
+  if (!days.some(x => x.l.length)) return '';
+  return `<h2>De næste dage</h2><div class="list">${days.map(({ d, l, due }) => `<div class="line"><button class="row" data-act="show-day" data-day="${d}"><span><span class="label">${nice(d, { weekday: 'long', day: 'numeric', month: 'short' })}</span><small>${l.length ? l.map(b => `<i class="bead" style="--c:${b.color}"></i>${esc(b.title)}`).join('<br>') : 'Ingen plan'}</small>${due.length ? `<small class="late">${due.map(t => `${esc(t.title)} skal være klar`).join('<br>')}</small>` : ''}</span><span class="num">${blockSpan(l)}<small>${l.length ? time(l.reduce((a, b) => a + b.min, 0)) : ''}</small></span></button></div>`).join('')}</div>`;
+}
+/** Starter dagen nu: det, der ikke er klaret og er passeret, lægges efter hinanden fra dette minut. */
+function startNow() {
+  const d = today(), n = nowMin(), list = dayBlocks(d).filter(b => !b.done), old = JSON.stringify([S.starts, S.exam, S.tasks]);
+  for (const b of list) if (b.at && b.start + b.min <= n) { if (b.step) partOf(b).at = null; else { b.plan.at = null; b.plan.sent = false; } }
+  const first = dayBlocks(d).find(b => !b.done && b.start + b.min > n);
+  S.starts[d] = toAt(n);
+  if (first?.at && !list.some(b => !b.at || b.start + b.min <= n)) { if (first.step) partOf(first).at = toAt(n); else { first.plan.at = toAt(n); first.plan.sent = false; } }
+  commit('Tidsplanen starter nu', () => { [S.starts, S.exam, S.tasks] = JSON.parse(old); commit(); });
+}
+function tickBlock(b) {
+  const n = nowMin(), on = !b.done, old = JSON.stringify([S.exam, S.tasks]);
+  // Bliver du færdig før tid, slutter blokken nu, så det næste rykker frem.
+  const live = b.start <= n && n < b.start + b.min, min = live ? Math.max(1, Math.round(n - b.start)) : b.min;
+  if (b.step) {
+    const p = b.step, all = splitStep(p.text).length, was = p.done;
+    for (let i = 0; i < all; i++) { const x = partOf({ step: p, i }); if (was) x.done = true; }
+    const x = partOf(b); x.done = on;
+    if (on) { if (!x.at) x.auto = true; x.at ||= toAt(b.start); x.min = min; } else if (x.auto) Object.assign(x, { at: null, min: null, auto: false });
+    p.done = p.parts.slice(0, all).every(x => x.done);
+  } else if (on) {
+    b.plan.done = true; b.plan.at ||= toAt(b.start); b.plan.min = min;
+    // En lektie er klaret, når alle dens tider er brugt. Afleveringer og prøver krydser man selv af.
+    if (b.task.type === TYPES[0] && b.task.plan.every(p => p.done)) b.task.done = today();
+  } else { b.plan.done = false; b.task.done = null; }
+  commit(on ? `${b.title} er klaret` : 'Ikke klaret alligevel', () => { [S.exam, S.tasks] = JSON.parse(old); commit(); });
+}
+function blockForm(b) {
+  open(b.title, `${b.sub ? `<p class="muted">${esc(b.sub)}</p>` : ''}<div class="two"><label>Klokken<input type="time" name="at" value="${toAt(b.start)}"></label>${field('min', 'Minutter', b.min, 'inputmode="numeric"')}</div>
+    <button class="btn">Gem tid</button>${b.at ? `<button class="btn alt" name="then" value="auto">Lad appen vælge tiden</button>` : ''}
+    <button type="button" class="btn alt" data-act="${b.step ? 'step' : 'task'}" data-id="${esc((b.step || b.task).id)}">${b.step ? 'Ret punktet' : 'Se opgaven'}</button>`, fd => {
+    const at = fd.get('at'), min = mins(fd), auto = fd.get('then') === 'auto', x = b.step ? partOf(b) : b.plan;
+    if (!auto && !isTime(at)) throw new Bad('Vælg et klokkeslæt.');
+    if (!auto && !(min >= 5 && min <= 720)) throw new Bad('Skriv mellem 5 og 720 minutter.');
+    if (b.step) x.auto = false; else x.sent = false;
+    if (auto) x.at = null; else { if (at !== toAt(b.start) || b.at) x.at = at; x.min = min; }
+    return 'Tiden er gemt';
+  });
+}
+function startForm(d) {
+  open(`Starttid ${when(d)}`, `<label>Start kl.<input type="time" name="at" value="${S.starts[d] || S.hours.start[weekday(d)]}"></label><p class="muted">Gælder kun den dag. Din faste tid vælger du under Læsetider.</p>
+    <button class="btn">Gem</button><button type="button" class="btn alt" data-act="hours">Læsetider</button>`, fd => {
+    const at = fd.get('at'); if (!isTime(at)) throw new Bad('Vælg et klokkeslæt.');
+    S.starts[d] = at; return `Starter kl. ${clock(at)}`;
+  });
+}
+function hoursForm() {
+  const h = S.hours;
+  open('Læsetider', `<p class="muted">Hvornår kan du begynde, og hvor mange minutter vil du læse i alt?</p>${DAYS.map((n, i) => `<div class="hour"><b>${n}</b><input type="time" name="at${i}" value="${h.start[i]}" aria-label="${n}: start"><input name="min${i}" value="${h.min[i]}" inputmode="numeric" aria-label="${n}: minutter"></div>`).join('')}
+    ${field('pause', 'Pause mellem blokke (minutter)', h.pause, 'inputmode="numeric"')}<button class="btn">Gem</button>`, fd => {
+    const start = DAYS.map((n, i) => { const v = fd.get(`at${i}`); if (!isTime(v)) throw new Bad(`Vælg et klokkeslæt for ${n.toLowerCase()}.`); return v; });
+    const num_ = (k, a, z, t) => { const s = String(fd.get(k)).trim(), v = Number(s); if (!s || !(Number.isInteger(v) && v >= a && v <= z)) throw new Bad(`${t} skal være et helt tal mellem ${a} og ${z}.`); return v; };
+    S.hours = { start, min: DAYS.map((n, i) => num_(`min${i}`, 15, 720, `Minutter for ${n.toLowerCase()}`)), pause: num_('pause', 0, 120, 'Pause'), set: true };
+    return 'Læsetiderne er gemt';
+  });
+}
+/** Opdaterer tidsplanen, mens appen er åben, uden at røre resten af siden. */
+let drawn = '';
+function tickLive() {
+  const box = $('#live'), t = toAt(nowMin());
+  if (document.hidden || sheet.open || !box || t === drawn) return;
+  const a = box.contains(document.activeElement) ? document.activeElement.dataset : null;
+  drawn = t; box.innerHTML = viewLive();
+  if (a) [...box.querySelectorAll('[data-act]')].find(b => b.dataset.act === a.act && b.dataset.k === a.k)?.focus({ preventScroll: true });
+}
+
 /* ---------- Eksamensplan ---------- */
 const byStep = (a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0;
 const stepsOn = d => (S.exam?.steps || []).filter(p => p.d === d);
 const missedSteps = () => (S.exam?.steps || []).filter(p => !p.done && p.d < today()).sort(byStep);
 const missedLine = n => `<div class="line"><div class="row"><span class="late">${count(n, 'punkt', 'punkter')} fra tidligere er ikke klaret</span></div><button class="side" data-act="missed">Flyt</button></div>`;
+const freeParts = a => (a || []).map(x => ({ ...x, at: null, min: x.auto ? null : x.min, auto: false }));
 /** Ændrer dage i planen og giver brugeren mulighed for at fortryde. */
 function moveSteps(list, dayFor, message) {
-  const old = list.map(p => [p.id, p.d]);
-  list.forEach((p, i) => { p.d = dayFor(p, i); });
-  commit(message, () => { for (const [id, d] of old) { const p = S.exam?.steps.find(p => p.id === id); if (p) p.d = d; } commit(); });
+  const old = list.map(p => [p.id, p.d, p.parts]);
+  list.forEach((p, i) => { p.d = dayFor(p, i); p.parts = freeParts(p.parts); });
+  commit(message, () => { for (const [id, d, parts] of old) { const p = S.exam?.steps.find(p => p.id === id); if (p) Object.assign(p, { d, parts }); } commit(); });
 }
 /** Finder den dag i de næste 7 dage, fra i dag, hvor der er færrest punkter tilbage. */
 function calmDay() {
@@ -334,7 +485,8 @@ function stepForm(p, day) {
     const moved = p && p.d !== v.d;
     S.exam ||= emptyPlan(); S.noted ||= today();
     const k = p ? 1 : +fd.get('repeat');
-    if (p) Object.assign(p, v); else for (let i = 0; i < k; i++) S.exam.steps.push({ id: uid(), done: false, text: v.text, d: addDays(v.d, i * 7) });
+    if (p && splitStep(p.text).length !== splitStep(v.text).length) p.parts = []; else if (moved) p.parts = freeParts(p.parts);
+    if (p) Object.assign(p, v); else for (let i = 0; i < k; i++) S.exam.steps.push({ id: uid(), done: false, parts: [], text: v.text, d: addDays(v.d, i * 7) });
     ensureTopics(v.text);
     return moved ? `Flyttet til ${when(v.d)}` : p ? 'Gemt' : k > 1 ? `Lagt ind ${k} gange` : `Lagt ind ${when(v.d)}`;
   });
@@ -453,7 +605,7 @@ function taskForm(t, day, sub, type = TYPES[0]) {
 }
 /* ---------- iPhone-kalender ---------- */
 /** Planlagte tider fra i dag og frem, som ikke er sendt til iPhone-kalenderen. */
-const unsent = () => S.tasks.filter(t => !t.done).flatMap(t => t.plan.filter(p => !p.sent && p.d >= today()).map(p => ({ t, p })));
+const unsent = () => S.tasks.filter(t => !t.done).flatMap(t => t.plan.filter(p => !p.sent && !p.done && p.d >= today()).map(p => ({ t, p })));
 /** Kalenderfil (.ics). Tider er lokale. Påmindelse 10 min. før, eller kl. 15 for hele dage. */
 function calendarFile(list) {
   const day = s => s.replaceAll('-', ''), two = n => String(n).padStart(2, '0');
@@ -545,6 +697,13 @@ const acts = {
   },
   day: b => { sel = b.dataset.day; render(); $(`[data-act=day][data-day="${sel}"]`)?.focus({ preventScroll: true }); },
   'send-all': () => sendToCalendar(unsent()),
+  block: b => blockForm(blockAt(b.dataset.k)),
+  'block-tick': b => tickBlock(blockAt(b.dataset.k)),
+  more: b => { const x = blockAt(b.dataset.k); if (x.step) partOf(x).min = x.min + 15; else x.plan.min = x.min + 15; commit('15 minutter mere'); },
+  'start-now': startNow,
+  'start-form': b => startForm(b.dataset.day),
+  hours: hoursForm,
+  'show-day': b => { sel = b.dataset.day; calSeg = 'month'; go('week'); $('.month + h2')?.scrollIntoView(); },
   'show-plan': () => { calSeg = 'plan'; go('week'); },
   'paste-plan': () => open('Indsæt plan', `<label>Din plan<textarea name="plan" style="min-height:220px" placeholder="Uge 1: 4.-10. januar&#10;[ ] Man 4: Dansk emne 1"></textarea></label><p class="muted">Hvert punkt skal stå på sin egen linje og starte med [ ]. Det, du allerede har i planen, bliver liggende.</p><button class="btn">Læg ind</button>`,
     fd => { const n = addPlan(text(fd, 'plan', 'Planen')); return n ? `${count(n, 'punkt', 'punkter')} er lagt ind` : 'Punkterne var der allerede'; }),
@@ -560,7 +719,12 @@ const acts = {
   },
   'missed-move': b => { const list = missedSteps(), spread = b.dataset.v === 'spread'; close(); moveSteps(list, () => spread ? calmDay() : today(), `${count(list.length, 'punkt', 'punkter')} er flyttet`); },
   step: b => stepForm(S.exam.steps.find(p => p.id === b.dataset.id)),
-  'step-tick': b => { const p = S.exam.steps.find(p => p.id === b.dataset.id); p.done = !p.done; commit(); },
+  'step-tick': b => { const p = S.exam.steps.find(p => p.id === b.dataset.id); 
+    // Tiderne fastholdes, så dagens tidsplan viser, hvornår det blev lavet.
+    const list = dayBlocks(p.d).filter(b => b.step === p); p.done = !p.done;
+    for (const b of list) { const x = partOf(b); if (p.done) { if (!x.at) Object.assign(x, { at: toAt(b.start), min: b.min, auto: true }); } else { x.done = false; if (x.auto) Object.assign(x, { at: null, min: null, auto: false }); } }
+    commit();
+  },
   'del-step': b => {
     const p = S.exam.steps.find(p => p.id === b.dataset.id); S.exam.steps = S.exam.steps.filter(o => o !== p); close();
     commit('Punktet er slettet', () => { S.exam?.steps.push(p); commit(); });
@@ -675,12 +839,14 @@ document.addEventListener('submit', ev => {
   catch (e) { if (!(e instanceof Bad)) throw e; err.textContent = e.message; err.scrollIntoView({ block: 'nearest' }); }
 });
 // Når appen åbnes igen næste dag, skal den vise den nye dag.
-document.addEventListener('visibilitychange', () => {
+setInterval(() => { newDay(); tickLive(); }, 5000);
+document.addEventListener('visibilitychange', () => { newDay(); tickLive(); });
+function newDay() {
   if (document.hidden || today() === lastToday) return;
   if (sel === lastToday) sel = today();
   if (week === monday(lastToday)) week = monday(today());
   lastToday = today(); if (!sheet.open) render();
-});
+}
 
 // Har brugeren selv en plan, eller har de slettet den, bliver den ikke lagt ind igen.
 if (!blocked && S.seeded !== START_PLAN.id) { if (!S.exam) addPlan(START_PLAN.text); S.seeded = START_PLAN.id; save(); }
