@@ -35,7 +35,7 @@ function when(s) {
 }
 
 /* ---------- Data ---------- */
-const fresh = () => ({ v: 1, subjects: structuredClone(START_SUBJECTS), tasks: [], notes: {}, extra: [], noted: null, exam: null, hours: upgradeHours(), starts: {}, lastBackup: null, snooze: null });
+const fresh = () => ({ v: 1, subjects: structuredClone(START_SUBJECTS), tasks: [], notes: {}, extra: [], noted: null, exam: null, hours: upgradeHours(), starts: {}, timer: null, lastBackup: null, snooze: null });
 const valid = s => !!s && s.v === 1 && Array.isArray(s.subjects) && Array.isArray(s.tasks)
   && s.subjects.every(f => f && f.id && typeof f.name === 'string') && s.tasks.every(t => t && t.id && typeof t.title === 'string' && isDate(t.due));
 /** hours: læsetider for hver ugedag (start og minutter i alt) og pause. set: om brugeren selv har valgt dem. */
@@ -73,6 +73,10 @@ function upgrade(s) {
   // notes: svar på emnernes spørgsmål. extra: brugerens egne noter. noted: dagen, den første note blev skrevet.
   s.notes = s.notes && typeof s.notes === 'object' && !Array.isArray(s.notes) ? Object.fromEntries(Object.entries(s.notes).filter(([, v]) => typeof v === 'string')) : {};
   s.extra = (Array.isArray(s.extra) ? s.extra : []).filter(n => n && n.id && n.topic).map(n => ({ id: String(n.id), topic: String(n.topic), title: String(n.title ?? ''), text: String(n.text ?? '') }));
+  // timer: end er sluttidspunktet i ms, mens den kører. left er resten i ms, når den er på pause.
+  const c = s.timer, ms = v => Number.isFinite(v) && v >= 0;
+  s.timer = c && c.total > 0 && c.total <= 432e5 && (ms(c.end) ? c.end < Date.now() + 432e5 && c.end > Date.now() - 432e5 : ms(c.left) && c.left <= 432e5)
+    ? { total: c.total, end: ms(c.end) ? c.end : null, left: ms(c.left) ? c.left : null, label: String(c.label ?? ''), k: c.k ? String(c.k) : null, day: isDate(c.day) ? c.day : null, rang: !!c.rang } : null;
   s.hours = upgradeHours(s.hours);
   s.starts = Object.fromEntries(Object.entries(s.starts && typeof s.starts === 'object' ? s.starts : {}).filter(([d, t]) => isDate(d) && isTime(t) && d >= addDays(today(), -1)));
   s.exam = upgradeExam(s.exam);
@@ -159,7 +163,7 @@ function viewToday() {
   const steps = stepsOn(now), missed = (S.exam?.steps || []).filter(p => !p.done && p.d < now).length, next = S.exam?.steps.filter(p => !p.done && p.d > now).sort(byStep)[0];
   const parts = dayBlocks(now).filter(b => b.step), undone = parts.filter(b => !b.done);
   const rest = late.length + todo.length + undone.length, cleared = done.length + parts.length - undone.length, all = rest + cleared, min = minutes([...late, ...todo]) + undone.reduce((a, b) => a + b.min, 0);
-  return `<div class="head"><h1>I dag</h1><span class="muted">${nice(now)}</span></div>
+  return `<div class="head"><h1>I dag<small class="sub">${nice(now)}</small></h1><button class="quiet" data-act="timer">Timer</button></div>
     ${backupDue() ? `<section class="card"><h3>Tid til en kopi</h3><p class="muted" style="margin-top:4px">${S.lastBackup ? `Det er ${between(S.lastBackup, now)} dage siden, du sidst gemte en.` : 'Du har ikke gemt en kopi endnu.'} Vælg Arkivér i Filer og derefter iCloud Drive.</p>
       <div class="two"><button class="btn" data-act="export">Gem en kopi</button><button class="btn alt" style="margin:0" data-act="snooze">I morgen</button></div></section>` : ''}
     <section class="hero"><div class="ring" style="--p:${all ? cleared / all * 100 : 0}"><span>${all ? `${cleared}/${all}` : '✓'}</span></div>
@@ -263,12 +267,12 @@ function viewLive() {
   const list = dayBlocks(today()), n = nowMin();
   if (!list.length) return '';
   const now = list.find(b => !b.done && b.start <= n && n < b.start + b.min), behind = list.filter(b => !b.done && b.start + b.min <= n), next = list.find(b => !b.done && b.start > n);
-  const act = (a, t, c = 'alt') => `<button class="btn ${c}" data-act="${a}"${a === 'block-tick' || a === 'more' ? ` data-k="${esc(now.k)}"` : ''}>${t}</button>`;
+  const act = (a, t, c = 'alt') => `<button class="btn ${c}" data-act="${a}"${['block-tick', 'more', 'timer-block'].includes(a) ? ` data-k="${esc(now.k)}"` : ''}>${t}</button>`;
   const relay = behind.length ? `<p class="behind">${count(behind.length, 'blok', 'blokke')} er ikke nået.</p>` : '';
   const then = next ? `<p class="muted then">Derefter kl. ${clock(toAt(next.start))}: ${esc(next.title)}</p>` : '';
   const card = now ? `<section class="card now" style="--c:${now.color}"><small class="cap">Lige nu · ${blockSpan([now])}</small><h3>${esc(now.title)}</h3>${now.sub ? `<p class="muted">${esc(now.sub)}</p>` : ''}
       <div class="bar"><i style="width:${(n - now.start) / now.min * 100}%"></i></div><p><b>${left(now.start + now.min - n)}</b> tilbage</p>${relay}
-      <div class="acts">${act('block-tick', 'Færdig', '')}${act('more', '+15 min.')}${behind.length ? act('start-now', 'Læg om') : ''}</div>${then}</section>`
+      <div class="acts">${S.timer && S.timer.k === now.k ? '' : act('timer-block', 'Start timer', '')}${act('block-tick', 'Færdig', S.timer && S.timer.k === now.k ? '' : 'alt')}${act('more', '+15 min.')}${behind.length ? act('start-now', 'Læg om') : ''}</div>${then}</section>`
     : next && !behind.length ? `<section class="card now" style="--c:${next.color}"><small class="cap">Næste kl. ${clock(toAt(next.start))}</small><h3>${esc(next.title)}</h3>${next.sub ? `<p class="muted">${esc(next.sub)}</p>` : ''}<p>Starter om <b>${left(next.start - n)}</b></p>
       <div class="acts">${act('start-now', 'Start nu', '')}<button class="btn alt" data-act="start-form" data-day="${today()}">Skift tid</button></div></section>`
     : behind.length ? `<section class="card now" style="--c:${behind[0].color}"><small class="cap">Kom i gang</small><h3>${esc(behind[0].title)}</h3>${relay}<p class="muted">Så lægger appen resten af dagen om, så det starter nu.</p>
@@ -358,6 +362,78 @@ function tickLive() {
   const a = box.contains(document.activeElement) ? document.activeElement.dataset : null;
   drawn = t; box.innerHTML = viewLive();
   if (a) [...box.querySelectorAll('[data-act]')].find(b => b.dataset.act === a.act && b.dataset.k === a.k)?.focus({ preventScroll: true });
+}
+
+/* ---------- Timer ---------- */
+const timeLeft = () => S.timer ? S.timer.end === null ? S.timer.left : Math.max(0, S.timer.end - Date.now()) : 0;
+const mmss = ms => { const n = Math.ceil(ms / 1000), h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60, x = String(n % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+const timerBlock = () => S.timer?.k && S.timer.day === today() ? blockAt(S.timer.k) : null;
+let audio = null, wake = null;
+/** Lyd må kun startes af et tryk, så den gøres klar, når timeren startes. */
+function readySound() { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state !== 'running') audio.resume(); } catch {} }
+function ring() {
+  navigator.vibrate?.([300, 150, 300, 150, 300]);
+  if (!audio) return;
+  for (let i = 0; i < 6; i++) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * .45;
+    o.frequency.value = i % 2 ? 1047 : 784; o.connect(g).connect(audio.destination);
+    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.5, t + .03); g.gain.exponentialRampToValueAtTime(.0001, t + .4);
+    o.start(t); o.stop(t + .42);
+  }
+}
+/** Holder skærmen tændt, mens timeren kører, så lyden kan nå frem. */
+async function keepAwake() {
+  const on = S.timer && S.timer.end !== null && !S.timer.rang;
+  try {
+    if (on && !document.hidden && (!wake || wake.released)) wake = await navigator.wakeLock?.request('screen');
+    if (!on && wake) { const w = wake; wake = null; await w.release(); }
+  } catch { wake = null; }
+}
+function startTimer(min, label, k = null) {
+  readySound();
+  S.timer = { total: min * 6e4, end: Date.now() + min * 6e4, left: null, label, k, day: k ? today() : null, rang: false };
+  save(); if (tab === 'today') render(); drawTimer(); keepAwake(); timerSheet();
+}
+function stopTimer() { S.timer = null; save(); if (sheet.open && $('#timer-big')) close(); if (tab === 'today') render(); drawTimer(); keepAwake(); }
+/** Timeren i arket: nedtælling, pause eller valg, når tiden er gået. */
+function timerSheet() {
+  const c = S.timer;
+  if (!c) {
+    return open('Timer', `<p class="muted">Hvor længe vil du arbejde?</p><div class="quick">${[10, 25, 45, 60].map(m => `<button type="button" class="btn alt" data-act="timer-start" data-n="${m}">${m} min.</button>`).join('')}</div>
+      ${field('min', 'Eller skriv antal minutter', '', 'inputmode="numeric"')}<button class="btn">Start timer</button>`, fd => {
+      const m = mins(fd); if (!m || m > 600) throw new Bad('Skriv mellem 1 og 600 minutter.');
+      after = () => startTimer(m, 'Timer');
+    });
+  }
+  const over = !timeLeft(), b = timerBlock(), B = (a, t, x = 'alt', n = '') => `<button type="button" class="btn ${x}" data-act="${a}" data-n="${n}">${t}</button>`;
+  open(c.label || 'Timer', `<div id="timer-big" data-over="${over}"><div class="ring big" role="timer"><span data-time></span></div>
+    ${over ? `<p class="center"><b>Tiden er gået</b><br><span class="muted">${b && !b.done ? 'Er du færdig, eller har du brug for lidt mere tid?' : 'Godt arbejdet.'}</span></p>
+      ${b && !b.done ? B('timer-done', 'Jeg er færdig', '') : ''}<div class="acts">${B('timer-add', '5 min. mere', 'alt', 5)}${B('timer-start', `Pause ${S.hours.pause || 10} min.`, 'alt', -(S.hours.pause || 10))}</div>${B('timer-stop', 'Luk timer')}`
+      : `<div class="acts">${B('timer-pause', c.end === null ? 'Fortsæt' : 'Pause', '')}${B('timer-add', '+5 min.', 'alt', 5)}</div>${B('timer-stop', 'Stop timer')}<p class="muted center">Hold appen åben, så du kan høre lyden. Tjek også, at telefonen ikke er på lydløs.</p>`}</div>`);
+  drawTimer();
+}
+/** Opdaterer nedtællingen i bjælken og arket. */
+function drawTimer() {
+  const c = S.timer, bar = $('#timer'), ms = timeLeft(), over = c && !ms;
+  document.body.classList.toggle('timing', !!c);
+  if (!c) { bar.hidden = true; return; }
+  const t = mmss(ms), p = Math.min(100, ms / c.total * 100);
+  bar.hidden = false; bar.classList.toggle('over', over);
+  const info = over ? 'Tiden er gået' : c.end === null ? 'På pause' : c.label;
+  if ($('b', bar).textContent !== t) $('b', bar).textContent = t;
+  if ($('span', bar).textContent !== info) $('span', bar).textContent = info;
+  const big = $('#timer-big');
+  if (sheet.open && big) { if (big.dataset.over !== String(!!over)) return timerSheet(); $('[data-time]', big).textContent = t; $('.ring', big).style.setProperty('--p', p); }
+}
+function tickTimer() {
+  const c = S.timer; if (!c) return;
+  if (!c.rang && c.end !== null && !timeLeft()) {
+    // Lyden kommer kun, hvis appen var åben, da tiden gik.
+    const fresh_ = Date.now() - c.end < 15000;
+    c.rang = true; save(); if (fresh_) ring(); keepAwake();
+    if (!sheet.open) timerSheet();
+  }
+  drawTimer();
 }
 
 /* ---------- Eksamensplan ---------- */
@@ -697,8 +773,22 @@ const acts = {
   },
   day: b => { sel = b.dataset.day; render(); $(`[data-act=day][data-day="${sel}"]`)?.focus({ preventScroll: true }); },
   'send-all': () => sendToCalendar(unsent()),
+  timer: () => timerSheet(),
+  'timer-start': b => { const n = +b.dataset.n; startTimer(Math.abs(n), n < 0 ? 'Pause' : 'Timer'); },
+  'timer-block': b => { const x = blockAt(b.dataset.k); startTimer(Math.max(1, Math.ceil(x.start + x.min - nowMin())), x.title, x.k); },
+  'timer-pause': () => { const c = S.timer; readySound(); if (c.end === null) { c.end = Date.now() + c.left; c.left = null; } else { c.left = timeLeft(); c.end = null; } save(); keepAwake(); timerSheet(); },
+  'timer-add': b => {
+    const c = S.timer, n = +b.dataset.n * 6e4, over = !timeLeft(), x = timerBlock(); readySound();
+    if (c.end === null) c.left += n; else c.end = Math.max(c.end, Date.now()) + n;
+    c.total = over ? n : c.total + n; c.rang = false;
+    // Blokken i tidsplanen bliver lige så meget længere, så det næste rykker med.
+    if (x && !x.done) { const min = Math.max(x.min, Math.ceil(nowMin() + timeLeft() / 6e4 - x.start)); if (x.step) partOf(x).min = min; else x.plan.min = min; }
+    save(); if (tab === 'today') render(); keepAwake(); timerSheet();
+  },
+  'timer-stop': stopTimer,
+  'timer-done': () => { const x = timerBlock(); stopTimer(); if (x && !x.done) tickBlock(x); },
   block: b => blockForm(blockAt(b.dataset.k)),
-  'block-tick': b => tickBlock(blockAt(b.dataset.k)),
+  'block-tick': b => { const x = blockAt(b.dataset.k); if (!x.done && S.timer?.k === x.k) stopTimer(); tickBlock(x); },
   more: b => { const x = blockAt(b.dataset.k); if (x.step) partOf(x).min = x.min + 15; else x.plan.min = x.min + 15; commit('15 minutter mere'); },
   'start-now': startNow,
   'start-form': b => startForm(b.dataset.day),
@@ -826,7 +916,7 @@ document.addEventListener('change', async ev => {
     try {
       const d = JSON.parse(await ev.target.files[0].text());
       if (!valid(d)) throw 0;
-      if (confirm('Erstat alt i appen med kopien?')) { S = upgrade(d); blocked = false; commit('Kopien er hentet ind.'); }
+      if (confirm('Erstat alt i appen med kopien?')) { S = upgrade(d); blocked = false; commit('Kopien er hentet ind.'); drawTimer(); keepAwake(); }
     } catch { toast('Filen er ikke en kopi fra Lektieapp.'); }
     ev.target.value = '';
   }
@@ -840,7 +930,10 @@ document.addEventListener('submit', ev => {
 });
 // Når appen åbnes igen næste dag, skal den vise den nye dag.
 setInterval(() => { newDay(); tickLive(); }, 5000);
-document.addEventListener('visibilitychange', () => { newDay(); tickLive(); });
+setInterval(tickTimer, 250);
+document.addEventListener('visibilitychange', () => { newDay(); tickLive(); tickTimer(); keepAwake(); });
+// Efter en genindlæsning skal lyden gøres klar igen ved første tryk.
+document.addEventListener('pointerup', () => { if (S.timer && !S.timer.rang) { readySound(); keepAwake(); } });
 function newDay() {
   if (document.hidden || today() === lastToday) return;
   if (sel === lastToday) sel = today();
@@ -850,7 +943,7 @@ function newDay() {
 
 // Har brugeren selv en plan, eller har de slettet den, bliver den ikke lagt ind igen.
 if (!blocked && S.seeded !== START_PLAN.id) { if (!S.exam) addPlan(START_PLAN.text); S.seeded = START_PLAN.id; save(); }
-render();
+render(); drawTimer(); keepAwake();
 if (blocked) toast('Dine gemte data kan ikke læses. Hent en kopi ind under Overblik.');
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
