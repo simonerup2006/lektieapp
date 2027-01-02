@@ -1,6 +1,8 @@
 'use strict';
 const KEY = 'lektieapp.v1';
 const TYPES = ['Lektie', 'Aflevering', 'Prøve'];
+const LEVELS = { g: 'Grøn: kan det', y: 'Gul: næsten', r: 'Rød: svært' };
+const MONTHS = ['januar', 'februar', 'marts', 'april', 'maj', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'december'];
 const DAYS = ['Man', 'Tir', 'Ons', 'Tor', 'Fre', 'Lør', 'Søn'];
 const COLORS = [['Rød', '#c4453c'], ['Blå', '#3565d8'], ['Grøn', '#2c8550'], ['Orange', '#a86200'], ['Lilla', '#8450c4'], ['Turkis', '#14808a'], ['Pink', '#c03f84'], ['Grå', '#66727e']];
 const $ = (s, el = document) => el.querySelector(s);
@@ -33,9 +35,17 @@ function when(s) {
 }
 
 /* ---------- Data ---------- */
-const fresh = () => ({ v: 1, subjects: structuredClone(START_SUBJECTS), tasks: [], notes: {}, extra: [], noted: null, lastBackup: null, snooze: null });
+const fresh = () => ({ v: 1, subjects: structuredClone(START_SUBJECTS), tasks: [], notes: {}, extra: [], noted: null, exam: null, lastBackup: null, snooze: null });
 const valid = s => !!s && s.v === 1 && Array.isArray(s.subjects) && Array.isArray(s.tasks)
   && s.subjects.every(f => f && f.id && typeof f.name === 'string') && s.tasks.every(t => t && t.id && typeof t.title === 'string' && isDate(t.due));
+/** exam: eksamensplanen. steps: punkter med dag, notes: noter pr. uge (mandagens dato), topics: emner pr. fag med farve. */
+function upgradeExam(x) {
+  if (!x || !Array.isArray(x.steps)) return null;
+  const texts = o => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => isDate(k) && typeof v === 'string'));
+  return { intro: String(x.intro ?? ''), notes: texts(x.notes),
+    steps: x.steps.filter(p => p && p.id && isDate(p.d)).map(p => ({ id: String(p.id), d: p.d, text: String(p.text ?? ''), done: !!p.done })),
+    topics: (Array.isArray(x.topics) ? x.topics : []).filter(t => t && t.key && Array.isArray(t.list)).map(t => ({ key: String(t.key), list: t.list.map(e => ({ name: String(e?.name ?? ''), level: LEVELS[e?.level] ? e.level : null })) })) };
+}
 /** Tilføjer felter, som ældre data og kopier mangler. */
 function upgrade(s) {
   for (const f of s.subjects) { f.color = COLORS[f.color] ? Number(f.color) : 7; f.days = Array.isArray(f.days) ? f.days.filter(d => DAYS[d]) : []; }
@@ -55,6 +65,7 @@ function upgrade(s) {
   // notes: svar på emnernes spørgsmål. extra: brugerens egne noter. noted: dagen, den første note blev skrevet.
   s.notes = s.notes && typeof s.notes === 'object' && !Array.isArray(s.notes) ? Object.fromEntries(Object.entries(s.notes).filter(([, v]) => typeof v === 'string')) : {};
   s.extra = (Array.isArray(s.extra) ? s.extra : []).filter(n => n && n.id && n.topic).map(n => ({ id: String(n.id), topic: String(n.topic), title: String(n.title ?? ''), text: String(n.text ?? '') }));
+  s.exam = upgradeExam(s.exam);
   if (!isDate(s.noted)) s.noted = null;
   if (!isDate(s.lastBackup)) s.lastBackup = null;
   s.snooze ??= null;
@@ -135,15 +146,18 @@ function viewToday() {
     .sort((a, b) => { const x = nextPlan(a), y = nextPlan(b), k = p => p?.d === now && p.at || '99'; return k(x) < k(y) ? -1 : k(x) > k(y) ? 1 : byDue(a, b); });
   const soon = left.filter(t => t.due >= now && !todo.includes(t) && t.due <= addDays(now, 7));
   const done = S.tasks.filter(t => t.done === now).sort(byDue);
-  const rest = late.length + todo.length, all = rest + done.length, min = minutes([...late, ...todo]);
+  const steps = stepsOn(now), missed = (S.exam?.steps || []).filter(p => !p.done && p.d < now).length, next = S.exam?.steps.filter(p => !p.done && p.d > now).sort(byStep)[0];
+  const rest = late.length + todo.length + steps.filter(p => !p.done).length, cleared = done.length + steps.filter(p => p.done).length, all = rest + cleared, min = minutes([...late, ...todo]);
   return `<div class="head"><h1>I dag</h1><span class="muted">${nice(now)}</span></div>
     ${backupDue() ? `<section class="card"><h3>Tid til en kopi</h3><p class="muted" style="margin-top:4px">${S.lastBackup ? `Det er ${between(S.lastBackup, now)} dage siden, du sidst gemte en.` : 'Du har ikke gemt en kopi endnu.'} Vælg Arkivér i Filer og derefter iCloud Drive.</p>
       <div class="two"><button class="btn" data-act="export">Gem en kopi</button><button class="btn alt" style="margin:0" data-act="snooze">I morgen</button></div></section>` : ''}
-    <section class="hero"><div class="ring" style="--p:${all ? done.length / all * 100 : 0}"><span>${all ? `${done.length}/${all}` : '✓'}</span></div>
-      <div><strong>${!S.tasks.length ? 'Klar til første lektie' : rest ? `${count(rest, 'opgave', 'opgaver')} tilbage` : all ? 'Færdig for i dag' : 'Fri i dag'}</strong><p>${rest ? min ? `Det tager ca. ${time(min)}` : 'Tag dem én ad gangen' : soon.length ? `Næste skal være klar ${when(soon[0].due)}` : S.tasks.length ? 'Der er ikke noget de næste 7 dage' : 'Skriv den ind med knappen herunder'}</p></div></section>
+    <section class="hero"><div class="ring" style="--p:${all ? cleared / all * 100 : 0}"><span>${all ? `${cleared}/${all}` : '✓'}</span></div>
+      <div><strong>${!S.tasks.length && !S.exam ? 'Klar til første lektie' : rest ? `${count(rest, 'opgave', 'opgaver')} tilbage` : all ? 'Færdig for i dag' : 'Fri i dag'}</strong><p>${rest ? min ? `Det tager ca. ${time(min)}` : 'Tag dem én ad gangen' : soon.length ? `Næste skal være klar ${when(soon[0].due)}` : next ? `Næste i planen er ${when(next.d)}` : S.tasks.length || S.exam ? 'Der er ikke noget de næste 7 dage' : 'Skriv den ind med knappen herunder'}</p></div></section>
     <button class="btn" data-act="new">Ny opgave</button>
+    ${steps.length || missed || next ? `<h2>Eksamensplan</h2><div class="list">${(steps.length ? steps : next ? [next] : []).map(p => stepLine(p, !steps.length)).join('')}
+      <div class="line"><button class="row" data-act="show-plan"><span class="muted">${missed ? `${count(missed, 'punkt', 'punkter')} fra tidligere dage mangler` : 'Se hele planen'}</span><span class="muted">›</span></button></div></div>` : ''}
     ${block('Over tiden', late)}
-    ${block('Lav i dag', todo, S.tasks.length ? 'Du har ikke noget, der skal laves i dag.' : 'Intet endnu. Tryk på Ny opgave for at skrive din første lektie ind.')}
+    ${block('Lav i dag', todo, steps.length ? '' : S.tasks.length ? 'Du har ikke noget, der skal laves i dag.' : 'Intet endnu. Tryk på Ny opgave for at skrive din første lektie ind.')}
     ${block('De næste 7 dage', soon)}
     ${block('Klaret i dag', done)}`;
 }
@@ -151,11 +165,12 @@ function viewToday() {
 /** En dags indhold: fag, planlagte tider og det, der skal være klar. */
 function dayList(d) {
   const due = S.tasks.filter(t => t.due === d).sort((a, b) => !!a.done - !!b.done || byDue(a, b)), lessons = byName().filter(f => f.days.includes(weekday(d)));
-  const plans = plansOn(d), can = d >= today();
+  const plans = plansOn(d), steps = stepsOn(d), can = d >= today();
   return `${lessons.length ? `<p class="lessons">${lessons.map(chip).join(' ')}</p>` : ''}
+    ${steps.length ? `<p class="cap">Eksamensplan</p><div class="list">${steps.map(p => stepLine(p)).join('')}</div>` : ''}
     ${plans.length ? `<div class="list">${plans.map(({ t, p }) => `<div class="line slot ${t.done ? 'done' : ''}" style="--c:${color(subject(t.subject))}"><button class="row" data-act="slot" data-id="${esc(t.id)}" data-plan="${esc(p.id)}"><span><small class="at">${span(p) || `Hele dagen${p.min ? ` · ${time(p.min)}` : ''}`}</small><span class="label">${esc(t.title)}</span><small>${chip(subject(t.subject))} til ${when(t.due)}</small></span></button></div>`).join('')}</div>` : ''}
     ${due.length ? `<p class="cap">Skal være klar</p><div class="list">${due.map(line).join('')}</div>` : ''}
-    ${plans.length || due.length ? '' : '<p class="muted">Ingen lektier denne dag.</p>'}
+    ${plans.length || due.length || steps.length ? '' : '<p class="muted">Ingen lektier denne dag.</p>'}
     <div class="acts">${can ? `<button class="btn" data-act="pick" data-day="${d}">Planlæg lektie</button>` : ''}<button class="btn alt" data-act="new" data-day="${d}">Ny opgave</button></div>`;
 }
 function monthGrid() {
@@ -167,14 +182,16 @@ function monthGrid() {
     return `<button data-act="day" data-day="${d}" class="${d.slice(0, 7) === first.slice(0, 7) ? '' : 'out'} ${d === today() ? 'now' : ''}" aria-pressed="${d === sel}" aria-label="${nice(d)}${due.length ? `, ${due.length} skal være klar` : ''}${plans.length ? `, ${plans.length} planlagt` : ''}"><b>${toDate(d).getDate()}</b><span>${marks.slice(0, 3).map(([c, t]) => `<i class="${c}" style="--c:${color(subject(t.subject))}"></i>`).join('')}${marks.length > 3 ? '+' : ''}</span></button>`;
   }).join('')}</div><p class="legend"><i class="due"></i> Skal være klar <i></i> Planlagt arbejde</p></div>`;
 }
+const calTabs = () => `<div class="seg">${[['month', 'Måned'], ['week', 'Uge'], ['plan', 'Eksamensplan']].map(([v, l]) => `<button data-act="cal-seg" data-v="${v}" aria-pressed="${calSeg === v}">${l}</button>`).join('')}</div>`;
 function viewCalendar() {
+  if (calSeg === 'plan') return viewPlan();
   const n = unsent().length;
   const o = { day: 'numeric', month: 'short' }, m = calSeg === 'month', here = m ? sel === today() : week === monday(today());
   return `<div class="head"><h1>${m ? nice(sel, { month: 'long', year: 'numeric' }) : `Uge ${weekNo(week)}<small class="sub">${nice(week, o)} – ${nice(addDays(week, 6), o)}</small>`}</h1><div>
       ${here ? '' : '<button class="quiet" data-act="cal-now">I dag</button>'}
       <button class="arrow" data-act="cal" data-n="-1" aria-label="${m ? 'Forrige måned' : 'Forrige uge'}">‹</button>
       <button class="arrow" data-act="cal" data-n="1" aria-label="${m ? 'Næste måned' : 'Næste uge'}">›</button></div></div>
-    <div class="seg"><button data-act="cal-seg" data-v="month" aria-pressed="${m}">Måned</button><button data-act="cal-seg" data-v="week" aria-pressed="${!m}">Uge</button></div>
+    ${calTabs()}
     ${m ? `${monthGrid()}<h2>${nice(sel)}${sel === today() ? ' (i dag)' : ''}</h2>${dayList(sel)}`
       : DAYS.map((_, i) => { const d = addDays(week, i); return `<h2>${nice(d)}${d === today() ? ' (i dag)' : ''}</h2>${dayList(d)}`; }).join('')}
     ${n ? `<section class="card" style="margin-top:28px"><h3>iPhone-kalender</h3><p class="muted" style="margin-top:4px">Du har ${count(n, 'planlagt tid', 'planlagte tider')}, der ikke er sendt. Gem filen i Filer, tryk på den der, og tilføj til kalenderen. Så får du en påmindelse 10 minutter før, eller kl. 15, hvis der ikke er sat klokkeslæt på.</p><button class="btn alt" data-act="send-all">Send ${n === 1 ? 'den' : 'alle'} til iPhone-kalenderen</button></section>` : ''}`;
@@ -191,6 +208,102 @@ function viewTasks() {
     <div class="seg"><button data-act="seg" data-v="open" aria-pressed="${seg === 'open'}">Mangler</button><button data-act="seg" data-v="done" aria-pressed="${seg === 'done'}">Klaret</button></div>
     <label>Fag<select id="filter">${opt('', 'Alle fag', filter)}${byName().map(f => opt(f.id, f.name, filter)).join('')}${opt('none', 'Uden fag', filter)}</select></label>
     <div class="list">${list.length ? list.map(t => line(t)).join('') : `<p class="empty">${seg === 'open' ? 'Her er ingen opgaver, du mangler.' : 'Her er ingen klarede opgaver endnu.'}</p>`}</div>`;
+}
+
+/* ---------- Eksamensplan ---------- */
+const byStep = (a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0;
+const stepsOn = d => (S.exam?.steps || []).filter(p => p.d === d);
+const topicKey = w => ({ matematik: 'mat' })[w.toLowerCase()] || w.toLowerCase();
+const topicName = k => ({ mat: 'Matematik' })[k] || k[0].toUpperCase() + k.slice(1);
+/** Alle "dansk emne 4" i en tekst som { key, n }. */
+const topicRefs = text => [...text.matchAll(/(\p{L}+) emne (\d{1,2})(?!\d)/giu)].map(m => ({ key: topicKey(m[1]), n: +m[2] })).filter(m => m.n > 0);
+function stepLine(p, withDay) {
+  const names = topicRefs(p.text).map(x => ({ ...x, e: S.exam.topics.find(t => t.key === x.key)?.list[x.n - 1] })).filter(x => x.e?.name.trim());
+  return `<div class="line ${p.done ? 'done' : ''}"><button class="tickbtn" role="checkbox" aria-checked="${p.done}" aria-label="Klaret: ${esc(p.text)}" data-act="step-tick" data-id="${esc(p.id)}"><span class="tick">${p.done ? '✓' : ''}</span></button>
+    <button class="row" data-act="step" data-id="${esc(p.id)}"><span>${withDay ? `<small class="at ${!p.done && p.d < today() ? 'late' : ''}">${nice(p.d, { weekday: 'long', day: 'numeric', month: 'short' })}${p.d === today() ? ' (i dag)' : ''}</small>` : ''}<span class="label">${esc(p.text)}</span>${names.map(x => `<small>${levelDot(x.e.level)}${topicName(x.key)} ${x.n}: ${esc(x.e.name)}</small>`).join('')}</span></button></div>`;
+}
+const levelDot = l => l ? `<i class="level ${l}" role="img" aria-label="${LEVELS[l]}"></i>` : '';
+function viewPlan() {
+  const x = S.exam, head = `<div class="head"><h1>Eksamensplan</h1>${x ? '<button class="quiet" data-act="new-step">Nyt punkt</button>' : ''}</div>${calTabs()}`;
+  if (!x) return `${head}<section class="card"><h3>Læg din plan ind</h3><p class="muted" style="margin-top:4px">Kopiér hele planen, og indsæt den her. Appen deler den op i dage, som du kan krydse af.</p><button class="btn" data-act="paste-plan">Indsæt plan</button></section>`;
+  const steps = [...x.steps].sort(byStep), done = steps.filter(p => p.done).length, next = steps.find(p => !p.done && p.d >= today()) || steps.find(p => !p.done);
+  const weeks = [...new Set([...steps.map(p => monday(p.d)), ...Object.keys(x.notes)])].sort(), now = weeks.includes(monday(today())) ? monday(today()) : weeks.find(w => w > today());
+  const tests = S.tasks.filter(t => t.type === TYPES[2] && t.due >= today()).sort(byDue), o = { day: 'numeric', month: 'short' };
+  return `${head}
+    <section class="hero"><div class="ring" style="--p:${steps.length ? done / steps.length * 100 : 0}"><span>${done}/${steps.length}</span></div><div><strong>${next ? next.d === today() ? 'I dag' : `Næste: ${when(next.d)}` : 'Planen er klaret'}</strong><p>${next ? esc(next.text) : 'Indsæt en ny plan nederst'}</p></div></section>
+    ${x.intro ? `<p class="muted note">${esc(x.intro)}</p>` : ''}
+    <h2>Terminsprøver og prøver</h2><div class="list">${tests.map(t => { const n = between(today(), t.due); return `<div class="line task" style="--c:${color(subject(t.subject))}"><button class="row" data-act="task" data-id="${esc(t.id)}"><span class="label">${esc(t.title)}<small>${chip(subject(t.subject))} ${nice(t.due)}</small></span><span class="num">${n ? count(n, 'dag', 'dage') : 'I dag'}</span></button></div>`; }).join('')}
+      <div class="line"><button class="row" data-act="new-test"><span class="muted">${tests.length ? 'Tilføj prøve' : 'Tilføj datoen for din første prøve'}</span></button></div></div>
+    <h2>Uge for uge</h2>${weeks.map(w => {
+      const list = steps.filter(p => monday(p.d) === w), n = list.filter(p => p.done).length, key = `w:${w}`;
+      if (w === now && !shown.has(key + ':seen')) shown.add(key + ':seen').add(key); // denne uge er åben fra start
+      return `<details class="card question week" data-q="${key}" ${shown.has(key) ? 'open' : ''}><summary><span>Uge ${weekNo(w)}<small class="muted" style="display:block">${nice(w, o)} – ${nice(addDays(w, 6), o)} · ${n} af ${list.length} klaret</small></span></summary>
+        <div class="list">${list.map(p => stepLine(p, true)).join('')}</div>${noteField(`data-week="${w}"`, x.notes[w], 'Mine noter', '')}</details>`;
+    }).join('')}
+    <h2 id="topics">Mine emner</h2><p class="muted">Skriv emnerne ind, og giv dem en farve. Navnene kommer automatisk med i planen. Brug mest tid på de røde.</p>
+    ${x.topics.map((t, i) => `<section class="card"><h3 class="topichead">${esc(topicName(t.key))}<small role="status"></small></h3>${t.list.map((e, j) => `<div class="topic"><b>${j + 1}</b><input data-topic="${i}:${j}" value="${esc(e.name)}" aria-label="${esc(topicName(t.key))} emne ${j + 1}" placeholder="Emne ${j + 1}" autocomplete="off">${Object.entries(LEVELS).map(([l, name]) => `<button data-act="level" data-at="${i}:${j}" data-v="${l}" aria-pressed="${e.level === l}" aria-label="${name}"><i class="level ${l}">${e.level === l ? '✓' : ''}</i></button>`).join('')}</div>`).join('')}
+      <button class="quiet" data-act="new-topic" data-n="${i}">Tilføj emne</button></section>`).join('')}
+    <div class="legend levels">${Object.entries(LEVELS).map(([l, name]) => `<span><i class="level ${l}"></i>${name}</span>`).join('')}</div>
+    <button class="btn alt" style="margin-top:28px" data-act="paste-plan">Indsæt mere, fx februar</button><button class="quiet danger" data-act="del-plan">Slet eksamensplanen</button>`;
+}
+/** Læser en plan fra tekst. Kaster Bad med en forklaring, hvis en dag ikke passer med datoen. */
+function parsePlan(src) {
+  const mon = '(' + MONTHS.join('|') + ')', lines = src.replace(/\r/g, '').split('\n').map(l => l.trim());
+  const year = +(src.match(/\b(20\d\d)\b/)?.[1] || today().slice(0, 4)), first = src.match(new RegExp(mon, 'i'));
+  let month = first ? MONTHS.indexOf(first[1].toLowerCase()) : new Date().getMonth(), start = null, date = null, noting = false, begun = false;
+  const out = { intro: [], steps: [], notes: {} }, date_ = (m, d) => iso(new Date(year, m, d));
+  for (const l of lines) {
+    if (!l) continue;
+    const box = l.match(/^(?:[-*•]\s*)?(?:\[\s*([xX✓]?)\s*\]|([☐☑✅]))\s*(.+)$/);
+    const wk = l.match(new RegExp(`^uge\\s*\\d+\\s*:?\\s*(\\d{1,2})\\.?\\s*${mon}?\\s*[-–—]\\s*(\\d{1,2})\\.?\\s*${mon}`, 'i'));
+    const dh = !box && l.match(new RegExp(`^(?:mandag|tirsdag|onsdag|torsdag|fredag|lørdag|søndag)\\s+(?:d\\.\\s*)?(\\d{1,2})\\.?\\s*${mon}`, 'i'));
+    if (wk) {
+      const end = MONTHS.indexOf(wk[4].toLowerCase());
+      start = date_(wk[2] ? MONTHS.indexOf(wk[2].toLowerCase()) : +wk[1] > +wk[3] ? end - 1 : end, +wk[1]);
+      if (wk[2] && MONTHS.indexOf(wk[2].toLowerCase()) > end) start = iso(new Date(year - 1, 11, +wk[1]));
+      date = null; noting = false; begun = true;
+    } else if (dh) { month = MONTHS.indexOf(dh[2].toLowerCase()); date = date_(month, +dh[1]); start = null; noting = false; begun = true; }
+    else if (box) {
+      const dm = box[3].match(/^(man|tir|ons|tor|fre|lør|søn)\p{L}*\.?\s+(?:d\.\s*)?(\d{1,2})\.?\s*:\s*(.+)$/iu);
+      let d = date, text = box[3];
+      if (dm) {
+        text = dm[3];
+        d = start ? Array.from({ length: 7 }, (_, i) => addDays(start, i)).find(x => toDate(x).getDate() === +dm[2]) : date_(month, +dm[2]);
+        if (!d || DAYS[weekday(d)].toLowerCase() !== dm[1].toLowerCase()) throw new Bad(`"${dm[1]} ${dm[2]}" passer ikke med datoen i ${year}. Ret den, og prøv igen.`);
+      }
+      if (!d) throw new Bad(`Jeg kan ikke se, hvilken dag det her punkt hører til: "${text.slice(0, 60)}"`);
+      out.steps.push({ d, text, done: !!box[1] || /[☑✅]/.test(box[2] || '') }); begun = true; noting = false;
+    } else if (/^mine noter\s*:?/i.test(l)) { noting = start || date; const t = l.replace(/^mine noter\s*:?\s*/i, ''); if (t && noting) (out.notes[monday(noting)] ||= []).push(t); }
+    else if (noting) (out.notes[monday(noting)] ||= []).push(l);
+    else if (!begun && !/^terminsprøver/i.test(l) && !/^eksamensplan\b/i.test(l) && !new RegExp(`^${mon}\\s+20\\d\\d$`, 'i').test(l)) out.intro.push(l);
+  }
+  if (!out.steps.length) throw new Bad('Jeg fandt ingen punkter. Hvert punkt skal stå på sin egen linje og starte med [ ].');
+  return out;
+}
+/** Lægger en indsat plan til den, der er. Punkter, der allerede findes, bliver ikke lagt ind igen. */
+function addPlan(src) {
+  const p = parsePlan(src), x = S.exam ||= { intro: '', steps: [], notes: {}, topics: [] };
+  let n = 0;
+  for (const s of p.steps) if (!x.steps.some(o => o.d === s.d && o.text === s.text)) { x.steps.push({ id: uid(), ...s }); n++; }
+  if (p.intro.length) x.intro = p.intro.join('\n');
+  for (const [w, t] of Object.entries(p.notes)) { const v = t.join('\n'); if (!(x.notes[w] || '').includes(v)) x.notes[w] = [x.notes[w], v].filter(Boolean).join('\n'); }
+  for (const s of p.steps) for (const { key, n: k } of topicRefs(s.text)) {
+    let t = x.topics.find(t => t.key === key); if (!t) x.topics.push(t = { key, list: [] });
+    while (t.list.length < k) t.list.push({ name: '', level: null });
+  }
+  S.noted ||= today();
+  return n;
+}
+function stepForm(p) {
+  const n = p || { d: today(), text: '' };
+  open(p ? 'Ret punkt' : 'Nyt punkt', `<label>Hvad skal du lave?<textarea name="text" style="min-height:80px">${esc(n.text)}</textarea></label><label>Dag<input type="date" name="d" value="${n.d}"></label>
+    <button class="btn">Gem</button>${p ? `<button type="button" class="quiet danger" data-act="del-step" data-id="${esc(p.id)}">Slet punkt</button>` : ''}`, fd => {
+    const v = { text: text(fd, 'text', 'Teksten'), d: fd.get('d') };
+    if (!isDate(v.d)) throw new Bad('Vælg en dag.');
+    const moved = p && p.d !== v.d;
+    if (p) Object.assign(p, v); else S.exam.steps.push({ id: uid(), done: false, ...v });
+    return moved ? `Flyttet til ${when(v.d)}` : 'Gemt';
+  });
 }
 
 /* ---------- Et fag med emner og noter ---------- */
@@ -279,8 +392,8 @@ function mins(fd) {
 
 /* ---------- Handlinger ---------- */
 let dueTouched = false; // når brugeren selv har valgt en dato, må faget ikke ændre den
-function taskForm(t, day, sub) {
-  const n = t || { due: day || nextLesson(subject(sub)) || addDays(today(), 1), subject: sub, type: TYPES[0] };
+function taskForm(t, day, sub, type = TYPES[0]) {
+  const n = t || { due: day || nextLesson(subject(sub)) || addDays(today(), 1), subject: sub, type };
   dueTouched = !!(t || day);
   open(t ? 'Ret opgave' : 'Ny opgave', `${field('title', 'Hvad skal du lave?', n.title, 'enterkeyhint="done"')}
     <label>Fag<select name="subject" id="task-subject">${opt('', 'Uden fag', n.subject)}${byName().map(f => opt(f.id, f.name, n.subject)).join('')}</select></label>
@@ -392,12 +505,26 @@ const acts = {
   'cal-now': () => { week = monday(today()); sel = today(); render(); },
   'cal-seg': b => {
     if (b.dataset.v === calSeg) return;
-    calSeg = b.dataset.v;
-    if (calSeg === 'week') week = monday(sel); else if (monday(sel) !== week) sel = week;
+    const old = calSeg; calSeg = b.dataset.v;
+    if (calSeg === 'week') week = monday(sel); else if (old === 'week' && monday(sel) !== week) sel = week;
     render();
   },
   day: b => { sel = b.dataset.day; render(); $(`[data-act=day][data-day="${sel}"]`)?.focus({ preventScroll: true }); },
   'send-all': () => sendToCalendar(unsent()),
+  'show-plan': () => { calSeg = 'plan'; go('week'); },
+  'paste-plan': () => open('Indsæt plan', `<label>Din plan<textarea name="plan" style="min-height:220px" placeholder="Uge 1: 4.-10. januar&#10;[ ] Man 4: Dansk emne 1"></textarea></label><p class="muted">Hvert punkt skal stå på sin egen linje og starte med [ ]. Det, du allerede har i planen, bliver liggende.</p><button class="btn">Læg ind</button>`,
+    fd => { const n = addPlan(text(fd, 'plan', 'Planen')); return n ? `${count(n, 'punkt', 'punkter')} er lagt ind` : 'Punkterne var der allerede'; }),
+  'new-test': () => taskForm(null, null, null, TYPES[2]),
+  'new-step': () => stepForm(),
+  step: b => stepForm(S.exam.steps.find(p => p.id === b.dataset.id)),
+  'step-tick': b => { const p = S.exam.steps.find(p => p.id === b.dataset.id); p.done = !p.done; commit(); },
+  'del-step': b => {
+    const p = S.exam.steps.find(p => p.id === b.dataset.id); S.exam.steps = S.exam.steps.filter(o => o !== p); close();
+    commit('Punktet er slettet', () => { S.exam?.steps.push(p); commit(); });
+  },
+  level: b => { const [i, j] = b.dataset.at.split(':'), e = S.exam.topics[i].list[j]; e.level = e.level === b.dataset.v ? null : b.dataset.v; commit(); $(`[data-at="${i}:${j}"][data-v="${b.dataset.v}"]`).focus({ preventScroll: true }); },
+  'new-topic': b => { const i = +b.dataset.n, l = S.exam.topics[i].list; l.push({ name: '', level: null }); commit(); $(`input[data-topic="${i}:${l.length - 1}"]`).focus(); },
+  'del-plan': () => { if (confirm('Slet hele eksamensplanen med noter og emner?')) { const x = S.exam; S.exam = null; commit('Planen er slettet', () => { S.exam = x; commit(); }); } },
   pick: b => pickTask(b.dataset.day),
   'plan-task': b => planForm(task(b.dataset.id), null, b.dataset.day),
   slot: b => { const t = task(b.dataset.id); planForm(t, t.plan.find(p => p.id === b.dataset.plan)); },
@@ -463,12 +590,14 @@ document.addEventListener('click', ev => {
 });
 // Noter gemmes ved hvert tastetryk, uden at siden tegnes igen, så tastaturet bliver oppe.
 document.addEventListener('input', ev => {
-  const el = ev.target, q = el.dataset.note, own = el.closest('[data-extra]');
-  if (!q && !own) return;
+  const el = ev.target, q = el.dataset.note, own = el.closest('[data-extra]'), { week: w, topic: tp } = el.dataset;
+  if (!q && !own && !w && !tp) return;
   if (q) {
     if (el.value) S.notes[q] = el.value; else delete S.notes[q];
     $('.has', el.closest('details')).hidden = !el.value.trim();
-  } else S.extra.find(n => n.id === own.dataset.extra)[el.dataset.field] = el.value;
+  } else if (w) S.exam.notes[w] = el.value;
+  else if (tp) { const [i, j] = tp.split(':'); S.exam.topics[i].list[j].name = el.value; }
+  else S.extra.find(n => n.id === own.dataset.extra)[el.dataset.field] = el.value;
   S.noted ||= today();
   const status = $('[role=status]', el.closest('.card'));
   status.textContent = save() ? 'Gemt' : 'Ikke gemt';

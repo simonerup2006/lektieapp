@@ -187,3 +187,20 @@ input[type=time] { -webkit-appearance: none; appearance: none; min-width: 0; }
 .point.hint { background: color-mix(in srgb, var(--sun) 24%, var(--card)); }
 .point.hint b { color: var(--text); }
 .seg button { padding: 4px 8px; line-height: 1.2; }
+
+/* ---------- Eksamensplan ---------- */
+.week .list { margin: 0 -16px 14px; border-radius: 0; box-shadow: none; }
+.week summary { font-family: var(--round); font-weight: 700; }
+.row .at { margin: 0; font-weight: 700; color: var(--text); }
+.row .at.late { color: var(--bad); }
+.level { display: inline-grid; place-items: center; width: 12px; height: 12px; margin-right: 6px; border-radius: 50%; background: var(--l); color: #16202b; font-style: normal; font-size: 15px; font-weight: 800; vertical-align: -1px; }
+.level.g { --l: #4cc07c; } .level.y { --l: #ffc93c; } .level.r { --l: #f2766b; }
+.topic { display: grid; grid-template-columns: 22px 1fr 38px 38px 38px; align-items: center; margin-bottom: 8px; }
+.topic b { font-size: 15px; color: var(--muted); }
+.topic input { margin: 0 4px 0 0; min-width: 0; width: auto; }
+.topic button { height: 48px; display: grid; place-items: center; }
+.topic .level { width: 26px; height: 26px; margin: 0; opacity: .4; }
+.topic [aria-pressed=true] .level { opacity: 1; box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--text); }
+.topichead { display: flex; justify-content: space-between; margin-bottom: 10px; }
+.levels { flex-wrap: wrap; gap: 6px 16px; }
+#topics { scroll-margin-top: 20px; }
