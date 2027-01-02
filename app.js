@@ -177,10 +177,10 @@ function monthGrid() {
   const first = sel.slice(0, 8) + '01', start = monday(first), y = toDate(first), last = iso(new Date(y.getFullYear(), y.getMonth() + 1, 0));
   const n = Math.ceil((between(start, last) + 1) / 7) * 7;
   return `<div class="month card"><div class="cols" aria-hidden="true">${DAYS.map(x => `<small>${x}</small>`).join('')}</div><div class="cols">${Array.from({ length: n }, (_, i) => {
-    const d = addDays(start, i), due = S.tasks.filter(t => t.due === d && !t.done), plans = plansOn(d).filter(x => !x.t.done);
+    const d = addDays(start, i), due = S.tasks.filter(t => t.due === d && !t.done), plans = plansOn(d).filter(x => !x.t.done), steps = stepsOn(d);
     const marks = [...due.map(t => ['due', t]), ...plans.map(x => ['', x.t])];
-    return `<button data-act="day" data-day="${d}" class="${d.slice(0, 7) === first.slice(0, 7) ? '' : 'out'} ${d === today() ? 'now' : ''}" aria-pressed="${d === sel}" aria-label="${nice(d)}${due.length ? `, ${due.length} skal være klar` : ''}${plans.length ? `, ${plans.length} planlagt` : ''}"><b>${toDate(d).getDate()}</b><span>${marks.slice(0, 3).map(([c, t]) => `<i class="${c}" style="--c:${color(subject(t.subject))}"></i>`).join('')}${marks.length > 3 ? '+' : ''}</span></button>`;
-  }).join('')}</div><p class="legend"><i class="due"></i> Skal være klar <i></i> Planlagt arbejde</p></div>`;
+    return `<button data-act="day" data-day="${d}" class="${d.slice(0, 7) === first.slice(0, 7) ? '' : 'out'} ${d === today() ? 'now' : ''}" aria-pressed="${d === sel}" aria-label="${nice(d)}${due.length ? `, ${due.length} skal være klar` : ''}${plans.length ? `, ${plans.length} planlagt` : ''}${steps.length ? `, eksamensplan${steps.every(p => p.done) ? ' klaret' : ''}` : ''}"><b>${toDate(d).getDate()}</b><span>${steps.length ? `<i class="exam ${steps.every(p => p.done) ? 'ok' : ''}"></i>` : ''}${marks.slice(0, 3).map(([c, t]) => `<i class="${c}" style="--c:${color(subject(t.subject))}"></i>`).join('')}${marks.length > 3 ? '+' : ''}</span></button>`;
+  }).join('')}</div><p class="legend"><i class="due"></i> Skal være klar <i></i> Planlagt arbejde${S.exam ? ' <i class="exam"></i> Eksamensplan' : ''}</p></div>`;
 }
 const calTabs = () => `<div class="seg">${[['month', 'Måned'], ['week', 'Uge'], ['plan', 'Eksamensplan']].map(([v, l]) => `<button data-act="cal-seg" data-v="${v}" aria-pressed="${calSeg === v}">${l}</button>`).join('')}</div>`;
 function viewCalendar() {
@@ -639,6 +639,8 @@ document.addEventListener('visibilitychange', () => {
   lastToday = today(); if (!sheet.open) render();
 });
 
+// Har brugeren selv en plan, eller har de slettet den, bliver den ikke lagt ind igen.
+if (!blocked && S.seeded !== START_PLAN.id) { if (!S.exam) addPlan(START_PLAN.text); S.seeded = START_PLAN.id; save(); }
 render();
 if (blocked) toast('Dine gemte data kan ikke læses. Hent en kopi ind under Overblik.');
 navigator.storage?.persist?.();

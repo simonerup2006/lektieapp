@@ -70,3 +70,43 @@ const TOPICS = [
     ] },
   ] },
 ];
+
+// Eksamensplan, der lægges ind én gang, hvis brugeren ikke har en plan i forvejen.
+const START_PLAN = { id: '2027-01', text: `Eksamensplan januar 2027
+Ca. 15 timer om ugen. Hverdage: 2 blokke (75 + 45 min). Fredag: 1 time. Lørdag: 4 timer. Søndag: 2 timer. Flyt rundt, hvis skole eller job kræver det.
+Søndag 3. januar: start
+[ ] Skriv alle 12 danskemner og 5 engelskemner ind nederst, og farv dem grøn, gul eller rød
+[ ] Lav en liste over manglende psykologilektioner
+[ ] Find ud af, hvad billedkunst kræver
+Uge 1: 4.-10. januar
+[ ] Man 4: Dansk emne 1 + mat emne 1
+[ ] Tir 5: Engelsk emne 1 + grammatik
+[ ] Ons 6: Dansk emne 2 + psykologi
+[ ] Tor 7: Engelsk emne 2 + mat emne 2
+[ ] Fre 8: Dansk emne 3
+[ ] Lør 9: Skriftlig dansk på tid + engelsk emne 3 + psykologi
+[ ] Søn 10: Mat opgaver + billedkunst
+Uge 2: 11.-17. januar
+[ ] Man 11: Dansk emne 4 + mat emne 3
+[ ] Tir 12: Engelsk emne 4 + grammatik
+[ ] Ons 13: Dansk emne 5 + psykologi
+[ ] Tor 14: Engelsk emne 5 + mat emne 4
+[ ] Fre 15: Dansk emne 6
+[ ] Lør 16: Skriftlig engelsk på tid + mat emne 5 + psykologi
+[ ] Søn 17: Ret lørdagens opgave + billedkunst
+Uge 3: 18.-24. januar
+[ ] Man 18: Dansk emne 7 + mat opgavesæt
+[ ] Tir 19: Svageste engelskemne + grammatik
+[ ] Ons 20: Dansk emne 8 + psykologi
+[ ] Tor 21: Næstsvageste engelskemne + mat opgaver
+[ ] Fre 22: Dansk emne 9
+[ ] Lør 23: Skriftlig dansk på tid + mat opgavesæt + psykologi
+[ ] Søn 24: Ret lørdagens opgave + billedkunst
+Uge 4: 25.-31. januar
+[ ] Man 25: Dansk emne 10 + mat opgavesæt
+[ ] Tir 26: Engelsk repetition + grammatik
+[ ] Ons 27: Dansk emne 11 + psykologi
+[ ] Tor 28: Engelsk repetition + mat opgaver
+[ ] Fre 29: Dansk emne 12
+[ ] Lør 30: Skriftlig engelsk på tid + mat prøvesæt + psykologi
+[ ] Søn 31: Status og plan for februar` };
