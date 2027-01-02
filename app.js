@@ -154,8 +154,8 @@ function viewToday() {
     <section class="hero"><div class="ring" style="--p:${all ? cleared / all * 100 : 0}"><span>${all ? `${cleared}/${all}` : '✓'}</span></div>
       <div><strong>${!S.tasks.length && !S.exam ? 'Klar til første lektie' : rest ? `${count(rest, 'opgave', 'opgaver')} tilbage` : all ? 'Færdig for i dag' : 'Fri i dag'}</strong><p>${rest ? min ? `Det tager ca. ${time(min)}` : 'Tag dem én ad gangen' : soon.length ? `Næste skal være klar ${when(soon[0].due)}` : next ? `Næste i planen er ${when(next.d)}` : S.tasks.length || S.exam ? 'Der er ikke noget de næste 7 dage' : 'Skriv den ind med knappen herunder'}</p></div></section>
     <button class="btn" data-act="new">Ny opgave</button>
-    ${steps.length || missed || next ? `<h2>Eksamensplan</h2><div class="list">${(steps.length ? steps : next ? [next] : []).map(p => stepLine(p, !steps.length)).join('')}
-      <div class="line"><button class="row" data-act="show-plan"><span class="muted">${missed ? `${count(missed, 'punkt', 'punkter')} fra tidligere dage mangler` : 'Se hele planen'}</span><span class="muted">›</span></button></div></div>` : ''}
+    ${steps.length || missed || next ? `<h2>Lektieplan</h2><div class="list">${(steps.length ? steps : next ? [next] : []).map(p => stepLine(p, !steps.length)).join('')}
+      ${missed ? missedLine(missed) : ''}<div class="line"><button class="row" data-act="show-plan"><span class="muted">Se hele planen</span><span class="muted">›</span></button></div></div>` : ''}
     ${block('Over tiden', late)}
     ${block('Lav i dag', todo, steps.length ? '' : S.tasks.length ? 'Du har ikke noget, der skal laves i dag.' : 'Intet endnu. Tryk på Ny opgave for at skrive din første lektie ind.')}
     ${block('De næste 7 dage', soon)}
@@ -167,10 +167,10 @@ function dayList(d) {
   const due = S.tasks.filter(t => t.due === d).sort((a, b) => !!a.done - !!b.done || byDue(a, b)), lessons = byName().filter(f => f.days.includes(weekday(d)));
   const plans = plansOn(d), steps = stepsOn(d), can = d >= today();
   return `${lessons.length ? `<p class="lessons">${lessons.map(chip).join(' ')}</p>` : ''}
-    ${steps.length ? `<p class="cap">Eksamensplan</p><div class="list">${steps.map(p => stepLine(p)).join('')}</div>` : ''}
+    <p class="cap">Lektieplan</p><div class="list">${steps.map(p => stepLine(p)).join('')}<div class="line"><button class="row add" data-act="new-step" data-day="${d}" aria-label="Tilføj til planen ${nice(d)}">+ Tilføj til planen</button>${steps.length ? `<button class="side" data-act="move-day" data-day="${d}" aria-label="Flyt eller byt ${nice(d)}">Flyt dag</button>` : ''}</div></div>
     ${plans.length ? `<div class="list">${plans.map(({ t, p }) => `<div class="line slot ${t.done ? 'done' : ''}" style="--c:${color(subject(t.subject))}"><button class="row" data-act="slot" data-id="${esc(t.id)}" data-plan="${esc(p.id)}"><span><small class="at">${span(p) || `Hele dagen${p.min ? ` · ${time(p.min)}` : ''}`}</small><span class="label">${esc(t.title)}</span><small>${chip(subject(t.subject))} til ${when(t.due)}</small></span></button></div>`).join('')}</div>` : ''}
     ${due.length ? `<p class="cap">Skal være klar</p><div class="list">${due.map(line).join('')}</div>` : ''}
-    ${plans.length || due.length || steps.length ? '' : '<p class="muted">Ingen lektier denne dag.</p>'}
+    ${plans.length || due.length ? '' : '<p class="muted">Ingen opgaver skal være klar denne dag.</p>'}
     <div class="acts">${can ? `<button class="btn" data-act="pick" data-day="${d}">Planlæg lektie</button>` : ''}<button class="btn alt" data-act="new" data-day="${d}">Ny opgave</button></div>`;
 }
 function monthGrid() {
@@ -179,10 +179,10 @@ function monthGrid() {
   return `<div class="month card"><div class="cols" aria-hidden="true">${DAYS.map(x => `<small>${x}</small>`).join('')}</div><div class="cols">${Array.from({ length: n }, (_, i) => {
     const d = addDays(start, i), due = S.tasks.filter(t => t.due === d && !t.done), plans = plansOn(d).filter(x => !x.t.done), steps = stepsOn(d);
     const marks = [...due.map(t => ['due', t]), ...plans.map(x => ['', x.t])];
-    return `<button data-act="day" data-day="${d}" class="${d.slice(0, 7) === first.slice(0, 7) ? '' : 'out'} ${d === today() ? 'now' : ''}" aria-pressed="${d === sel}" aria-label="${nice(d)}${due.length ? `, ${due.length} skal være klar` : ''}${plans.length ? `, ${plans.length} planlagt` : ''}${steps.length ? `, eksamensplan${steps.every(p => p.done) ? ' klaret' : ''}` : ''}"><b>${toDate(d).getDate()}</b><span>${steps.length ? `<i class="exam ${steps.every(p => p.done) ? 'ok' : ''}"></i>` : ''}${marks.slice(0, 3).map(([c, t]) => `<i class="${c}" style="--c:${color(subject(t.subject))}"></i>`).join('')}${marks.length > 3 ? '+' : ''}</span></button>`;
-  }).join('')}</div><p class="legend"><span><i class="due"></i>Skal være klar</span><span><i></i>Planlagt arbejde</span>${S.exam ? '<span><i class="exam"></i>Eksamensplan</span>' : ''}</p></div>`;
+    return `<button data-act="day" data-day="${d}" class="${d.slice(0, 7) === first.slice(0, 7) ? '' : 'out'} ${d === today() ? 'now' : ''}" aria-pressed="${d === sel}" aria-label="${nice(d)}${due.length ? `, ${due.length} skal være klar` : ''}${plans.length ? `, ${plans.length} planlagt` : ''}${steps.length ? `, lektieplan${steps.every(p => p.done) ? ' klaret' : ''}` : ''}"><b>${toDate(d).getDate()}</b><span>${steps.length ? `<i class="exam ${steps.every(p => p.done) ? 'ok' : ''}"></i>` : ''}${marks.slice(0, 3).map(([c, t]) => `<i class="${c}" style="--c:${color(subject(t.subject))}"></i>`).join('')}${marks.length > 3 ? '+' : ''}</span></button>`;
+  }).join('')}</div><p class="legend"><span><i class="due"></i>Skal være klar</span><span><i></i>Planlagt arbejde</span>${S.exam ? '<span><i class="exam"></i>Lektieplan</span>' : ''}</p></div>`;
 }
-const calTabs = () => `<div class="seg">${[['month', 'Måned'], ['week', 'Uge'], ['plan', 'Eksamensplan']].map(([v, l]) => `<button data-act="cal-seg" data-v="${v}" aria-pressed="${calSeg === v}">${l}</button>`).join('')}</div>`;
+const calTabs = () => `<div class="seg">${[['month', 'Måned'], ['week', 'Uge'], ['plan', 'Hele planen']].map(([v, l]) => `<button data-act="cal-seg" data-v="${v}" aria-pressed="${calSeg === v}">${l}</button>`).join('')}</div>`;
 function viewCalendar() {
   if (calSeg === 'plan') return viewPlan();
   const n = unsent().length;
@@ -213,6 +213,37 @@ function viewTasks() {
 /* ---------- Eksamensplan ---------- */
 const byStep = (a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0;
 const stepsOn = d => (S.exam?.steps || []).filter(p => p.d === d);
+const missedSteps = () => (S.exam?.steps || []).filter(p => !p.done && p.d < today()).sort(byStep);
+const missedLine = n => `<div class="line"><div class="row"><span class="late">${count(n, 'punkt', 'punkter')} fra tidligere er ikke klaret</span></div><button class="side" data-act="missed">Flyt</button></div>`;
+/** Ændrer dage i planen og giver brugeren mulighed for at fortryde. */
+function moveSteps(list, dayFor, message) {
+  const old = list.map(p => [p.id, p.d]);
+  list.forEach((p, i) => { p.d = dayFor(p, i); });
+  commit(message, () => { for (const [id, d] of old) { const p = S.exam?.steps.find(p => p.id === id); if (p) p.d = d; } commit(); });
+}
+/** Finder den dag i de næste 7 dage, fra i dag, hvor der er færrest punkter tilbage. */
+function calmDay() {
+  const n = d => stepsOn(d).filter(p => !p.done).length, days = Array.from({ length: 7 }, (_, i) => addDays(today(), i));
+  return days.reduce((a, d) => n(d) < n(a) ? d : a);
+}
+/** Sørger for, at emnelisten har plads til de emner, en tekst nævner. */
+function ensureTopics(text) {
+  for (const { key, n } of topicRefs(text)) {
+    let t = S.exam.topics.find(t => t.key === key); if (!t) S.exam.topics.push(t = { key, list: [] });
+    while (t.list.length < n) t.list.push({ name: '', level: null });
+  }
+}
+function moveDayForm(day) {
+  open(`Flyt ${nice(day).toLowerCase()}`, `<p class="muted">${stepsOn(day).map(p => esc(p.text)).join('<br>')}</p>
+    <label>Til dag<input type="date" name="d" value="${addDays(day, 1)}"></label>
+    <button class="btn" name="how" value="swap">Byt de to dage</button><button class="btn alt" name="how" value="move">Flyt kun denne dag</button>`, fd => {
+    const to = fd.get('d'), swap = fd.get('how') !== 'move';
+    if (!isDate(to)) throw new Bad('Vælg en dag.');
+    if (to === day) throw new Bad('Vælg en anden dag.');
+    const list = [...stepsOn(day), ...(swap ? stepsOn(to) : [])];
+    after = () => moveSteps(list, p => p.d === day ? to : day, swap ? `Byttet med ${when(to)}` : `Flyttet til ${when(to)}`);
+  });
+}
 const topicKey = w => ({ matematik: 'mat' })[w.toLowerCase()] || w.toLowerCase();
 const topicName = k => ({ mat: 'Matematik' })[k] || k[0].toUpperCase() + k.slice(1);
 /** Alle "dansk emne 4" i en tekst som { key, n }. */
@@ -224,14 +255,15 @@ function stepLine(p, withDay) {
 }
 const levelDot = l => l ? `<i class="level ${l}" role="img" aria-label="${LEVELS[l]}"></i>` : '';
 function viewPlan() {
-  const x = S.exam, head = `<div class="head"><h1>Eksamensplan</h1>${x ? '<button class="quiet" data-act="new-step">Nyt punkt</button>' : ''}</div>${calTabs()}`;
-  if (!x) return `${head}<section class="card"><h3>Læg din plan ind</h3><p class="muted" style="margin-top:4px">Kopiér hele planen, og indsæt den her. Appen deler den op i dage, som du kan krydse af.</p><button class="btn" data-act="paste-plan">Indsæt plan</button></section>`;
+  const x = S.exam, head = `<div class="head"><h1>Lektieplan</h1>${x ? '<button class="quiet" data-act="new-step">Nyt punkt</button>' : ''}</div>${calTabs()}`;
+  if (!x) return `${head}<section class="card"><h3>Læg din plan ind</h3><p class="muted" style="margin-top:4px">Kopiér hele planen, og indsæt den her. Appen deler den op i dage, som du kan krydse af.</p><button class="btn" data-act="paste-plan">Indsæt plan</button><button class="btn alt" data-act="new-step">Byg den selv</button></section>`;
   const steps = [...x.steps].sort(byStep), done = steps.filter(p => p.done).length, next = steps.find(p => !p.done && p.d >= today()) || steps.find(p => !p.done);
   const weeks = [...new Set([...steps.map(p => monday(p.d)), ...Object.keys(x.notes)])].sort(), now = weeks.includes(monday(today())) ? monday(today()) : weeks.find(w => w > today());
   const tests = S.tasks.filter(t => t.type === TYPES[2] && t.due >= today()).sort(byDue), o = { day: 'numeric', month: 'short' };
   return `${head}
     <section class="hero"><div class="ring" style="--p:${steps.length ? done / steps.length * 100 : 0}"><span>${done}/${steps.length}</span></div><div><strong>${next ? next.d === today() ? 'I dag' : `Næste: ${when(next.d)}` : 'Planen er klaret'}</strong><p>${next ? esc(next.text) : 'Indsæt en ny plan nederst'}</p></div></section>
     ${x.intro ? `<p class="muted note">${esc(x.intro)}</p>` : ''}
+    ${missedSteps().length ? `<div class="list">${missedLine(missedSteps().length)}</div>` : ''}
     <h2>Terminsprøver og prøver</h2><div class="list">${tests.map(t => { const n = between(today(), t.due); return `<div class="line task" style="--c:${color(subject(t.subject))}"><button class="row" data-act="task" data-id="${esc(t.id)}"><span class="label">${esc(t.title)}<small>${chip(subject(t.subject))} ${nice(t.due)}</small></span><span class="num">${n ? count(n, 'dag', 'dage') : 'I dag'}</span></button></div>`; }).join('')}
       <div class="line"><button class="row" data-act="new-test"><span class="muted">${tests.length ? 'Tilføj prøve' : 'Tilføj datoen for din første prøve'}</span></button></div></div>
     <h2>Uge for uge</h2>${weeks.map(w => {
@@ -244,7 +276,7 @@ function viewPlan() {
     ${x.topics.map((t, i) => `<section class="card"><h3 class="topichead">${esc(topicName(t.key))}<small role="status"></small></h3>${t.list.map((e, j) => `<div class="topic"><b>${j + 1}</b><input data-topic="${i}:${j}" value="${esc(e.name)}" aria-label="${esc(topicName(t.key))} emne ${j + 1}" placeholder="Emne ${j + 1}" autocomplete="off">${Object.entries(LEVELS).map(([l, name]) => `<button data-act="level" data-at="${i}:${j}" data-v="${l}" aria-pressed="${e.level === l}" aria-label="${name}"><i class="level ${l}">${e.level === l ? '✓' : ''}</i></button>`).join('')}</div>`).join('')}
       <button class="quiet" data-act="new-topic" data-n="${i}">Tilføj emne</button></section>`).join('')}
     <div class="legend levels">${Object.entries(LEVELS).map(([l, name]) => `<span><i class="level ${l}"></i>${name}</span>`).join('')}</div>
-    <button class="btn alt" style="margin-top:28px" data-act="paste-plan">Indsæt mere, fx februar</button><button class="quiet danger" data-act="del-plan">Slet eksamensplanen</button>`;
+    <button class="btn alt" style="margin-top:28px" data-act="paste-plan">Indsæt mere, fx februar</button><button class="quiet danger" data-act="del-plan">Slet lektieplanen</button>`;
 }
 /** Læser en plan fra tekst. Kaster Bad med en forklaring, hvis en dag ikke passer med datoen. */
 function parsePlan(src) {
@@ -282,27 +314,29 @@ function parsePlan(src) {
 }
 /** Lægger en indsat plan til den, der er. Punkter, der allerede findes, bliver ikke lagt ind igen. */
 function addPlan(src) {
-  const p = parsePlan(src), x = S.exam ||= { intro: '', steps: [], notes: {}, topics: [] };
+  const p = parsePlan(src), x = S.exam ||= emptyPlan();
   let n = 0;
   for (const s of p.steps) if (!x.steps.some(o => o.d === s.d && o.text === s.text)) { x.steps.push({ id: uid(), ...s }); n++; }
   if (p.intro.length) x.intro = p.intro.join('\n');
   for (const [w, t] of Object.entries(p.notes)) { const v = t.join('\n'); if (!(x.notes[w] || '').includes(v)) x.notes[w] = [x.notes[w], v].filter(Boolean).join('\n'); }
-  for (const s of p.steps) for (const { key, n: k } of topicRefs(s.text)) {
-    let t = x.topics.find(t => t.key === key); if (!t) x.topics.push(t = { key, list: [] });
-    while (t.list.length < k) t.list.push({ name: '', level: null });
-  }
+  for (const s of p.steps) ensureTopics(s.text);
   S.noted ||= today();
   return n;
 }
-function stepForm(p) {
-  const n = p || { d: today(), text: '' };
+const emptyPlan = () => ({ intro: '', steps: [], notes: {}, topics: [] });
+function stepForm(p, day) {
+  const n = p || { d: day || today(), text: '' };
   open(p ? 'Ret punkt' : 'Nyt punkt', `<label>Hvad skal du lave?<textarea name="text" style="min-height:80px">${esc(n.text)}</textarea></label><label>Dag<input type="date" name="d" value="${n.d}"></label>
-    <button class="btn">Gem</button>${p ? `<button type="button" class="quiet danger" data-act="del-step" data-id="${esc(p.id)}">Slet punkt</button>` : ''}`, fd => {
+    ${p ? '' : `<label>Gentag<select name="repeat">${opt(1, 'Nej', 1)}${[2, 3, 4, 6, 8].map(k => opt(k, `Hver uge i ${k} uger`, 1)).join('')}</select></label>`}
+    <button class="btn">Gem</button>${p ? `<div class="acts" style="margin-top:8px"><button type="button" class="btn alt" data-act="nudge" data-id="${esc(p.id)}" data-n="1">Næste dag</button><button type="button" class="btn alt" data-act="nudge" data-id="${esc(p.id)}" data-n="7">En uge frem</button></div><button type="button" class="quiet danger" data-act="del-step" data-id="${esc(p.id)}">Slet punkt</button>` : ''}`, fd => {
     const v = { text: text(fd, 'text', 'Teksten'), d: fd.get('d') };
     if (!isDate(v.d)) throw new Bad('Vælg en dag.');
     const moved = p && p.d !== v.d;
-    if (p) Object.assign(p, v); else S.exam.steps.push({ id: uid(), done: false, ...v });
-    return moved ? `Flyttet til ${when(v.d)}` : 'Gemt';
+    S.exam ||= emptyPlan(); S.noted ||= today();
+    const k = p ? 1 : +fd.get('repeat');
+    if (p) Object.assign(p, v); else for (let i = 0; i < k; i++) S.exam.steps.push({ id: uid(), done: false, text: v.text, d: addDays(v.d, i * 7) });
+    ensureTopics(v.text);
+    return moved ? `Flyttet til ${when(v.d)}` : p ? 'Gemt' : k > 1 ? `Lagt ind ${k} gange` : `Lagt ind ${when(v.d)}`;
   });
 }
 
@@ -515,7 +549,16 @@ const acts = {
   'paste-plan': () => open('Indsæt plan', `<label>Din plan<textarea name="plan" style="min-height:220px" placeholder="Uge 1: 4.-10. januar&#10;[ ] Man 4: Dansk emne 1"></textarea></label><p class="muted">Hvert punkt skal stå på sin egen linje og starte med [ ]. Det, du allerede har i planen, bliver liggende.</p><button class="btn">Læg ind</button>`,
     fd => { const n = addPlan(text(fd, 'plan', 'Planen')); return n ? `${count(n, 'punkt', 'punkter')} er lagt ind` : 'Punkterne var der allerede'; }),
   'new-test': () => taskForm(null, null, null, TYPES[2]),
-  'new-step': () => stepForm(),
+  'new-step': b => stepForm(null, b.dataset.day),
+  'move-day': b => moveDayForm(b.dataset.day),
+  nudge: b => { const p = S.exam.steps.find(p => p.id === b.dataset.id), d = addDays(p.d, +b.dataset.n); close(); moveSteps([p], () => d, `Flyttet til ${when(d)}`); },
+  missed: () => {
+    const list = missedSteps();
+    open('Det, du ikke nåede', `<div class="list">${list.map(p => `<div class="line"><div class="row"><span><small class="at">${nice(p.d)}</small>${esc(p.text)}</span></div></div>`).join('')}</div>
+      <p class="muted" style="margin-top:12px">Fordel lægger punkterne på de dage i den næste uge, hvor du har mindst.</p>
+      <button type="button" class="btn" data-act="missed-move" data-v="spread">Fordel på den næste uge</button><button type="button" class="btn alt" data-act="missed-move" data-v="today">Flyt ${list.length === 1 ? 'det' : 'alle'} til i dag</button>`);
+  },
+  'missed-move': b => { const list = missedSteps(), spread = b.dataset.v === 'spread'; close(); moveSteps(list, () => spread ? calmDay() : today(), `${count(list.length, 'punkt', 'punkter')} er flyttet`); },
   step: b => stepForm(S.exam.steps.find(p => p.id === b.dataset.id)),
   'step-tick': b => { const p = S.exam.steps.find(p => p.id === b.dataset.id); p.done = !p.done; commit(); },
   'del-step': b => {
@@ -524,7 +567,7 @@ const acts = {
   },
   level: b => { const [i, j] = b.dataset.at.split(':'), e = S.exam.topics[i].list[j]; e.level = e.level === b.dataset.v ? null : b.dataset.v; commit(); $(`[data-at="${i}:${j}"][data-v="${b.dataset.v}"]`).focus({ preventScroll: true }); },
   'new-topic': b => { const i = +b.dataset.n, l = S.exam.topics[i].list; l.push({ name: '', level: null }); commit(); $(`input[data-topic="${i}:${l.length - 1}"]`).focus(); },
-  'del-plan': () => { if (confirm('Slet hele eksamensplanen med noter og emner?')) { const x = S.exam; S.exam = null; commit('Planen er slettet', () => { S.exam = x; commit(); }); } },
+  'del-plan': () => { if (confirm('Slet hele lektieplanen med noter og emner?')) { const x = S.exam; S.exam = null; commit('Planen er slettet', () => { S.exam = x; commit(); }); } },
   pick: b => pickTask(b.dataset.day),
   'plan-task': b => planForm(task(b.dataset.id), null, b.dataset.day),
   slot: b => { const t = task(b.dataset.id); planForm(t, t.plan.find(p => p.id === b.dataset.plan)); },
