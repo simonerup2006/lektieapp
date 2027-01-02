@@ -180,7 +180,7 @@ function monthGrid() {
     const d = addDays(start, i), due = S.tasks.filter(t => t.due === d && !t.done), plans = plansOn(d).filter(x => !x.t.done), steps = stepsOn(d);
     const marks = [...due.map(t => ['due', t]), ...plans.map(x => ['', x.t])];
     return `<button data-act="day" data-day="${d}" class="${d.slice(0, 7) === first.slice(0, 7) ? '' : 'out'} ${d === today() ? 'now' : ''}" aria-pressed="${d === sel}" aria-label="${nice(d)}${due.length ? `, ${due.length} skal være klar` : ''}${plans.length ? `, ${plans.length} planlagt` : ''}${steps.length ? `, eksamensplan${steps.every(p => p.done) ? ' klaret' : ''}` : ''}"><b>${toDate(d).getDate()}</b><span>${steps.length ? `<i class="exam ${steps.every(p => p.done) ? 'ok' : ''}"></i>` : ''}${marks.slice(0, 3).map(([c, t]) => `<i class="${c}" style="--c:${color(subject(t.subject))}"></i>`).join('')}${marks.length > 3 ? '+' : ''}</span></button>`;
-  }).join('')}</div><p class="legend"><i class="due"></i> Skal være klar <i></i> Planlagt arbejde${S.exam ? ' <i class="exam"></i> Eksamensplan' : ''}</p></div>`;
+  }).join('')}</div><p class="legend"><span><i class="due"></i>Skal være klar</span><span><i></i>Planlagt arbejde</span>${S.exam ? '<span><i class="exam"></i>Eksamensplan</span>' : ''}</p></div>`;
 }
 const calTabs = () => `<div class="seg">${[['month', 'Måned'], ['week', 'Uge'], ['plan', 'Eksamensplan']].map(([v, l]) => `<button data-act="cal-seg" data-v="${v}" aria-pressed="${calSeg === v}">${l}</button>`).join('')}</div>`;
 function viewCalendar() {

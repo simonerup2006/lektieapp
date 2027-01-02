@@ -158,7 +158,8 @@ h2 { font-size: 20px; font-weight: 700; }
 .month i.exam { width: 14px; height: 6px; border: 0; border-radius: 3px; background: var(--accent); }
 .month i.exam.ok { opacity: .35; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 8px 0 0; font-size: 13px; color: var(--muted); }
-.legend i:not(:first-child) { margin-left: 10px; }
+.legend { gap: 4px 14px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .tiles button { min-height: 124px; padding: 16px; border-radius: 22px; background: var(--c); color: #fff; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
